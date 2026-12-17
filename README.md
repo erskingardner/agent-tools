@@ -11,7 +11,7 @@ scripts/    # sync helpers
 
 ## Syncing skills
 
-Prefer **symlinks** over copying: one tree, no drift, changes apply everywhere immediately.
+Prefer **symlinks** over copying where supported (one tree, no drift). For **Antigravity**, skills are copied via `rsync` instead because Antigravity's read boundary blocks symlinks that resolve outside `~/.gemini/config/skills/` when working in other repositories.
 
 ```bash
 just sync-skills
@@ -19,18 +19,18 @@ just sync-skills
 ./scripts/sync-skills.sh
 ```
 
-That links each skill into:
+That syncs each skill into:
 
-| Agent    | Skills directory              |
-|----------|-------------------------------|
-| Claude   | `~/.claude/skills/`           |
-| Cursor   | `~/.cursor/skills/`           |
-| Codex    | `~/.codex/skills/`            |
-| OpenCode | `~/.config/opencode/skills/`  |
-| Pi       | `~/.pi/agent/skills/`         |
-| Antigravity | `~/.gemini/config/skills/` |
+| Agent       | Mode    | Skills directory              |
+|-------------|---------|-------------------------------|
+| Claude      | symlink | `~/.claude/skills/`           |
+| Cursor      | symlink | `~/.cursor/skills/`           |
+| Codex       | symlink | `~/.codex/skills/`            |
+| OpenCode    | symlink | `~/.config/opencode/skills/`  |
+| Pi          | symlink | `~/.pi/agent/skills/`         |
+| Antigravity | copy    | `~/.gemini/config/skills/`    |
 
-If Codex (or another tool) already has a real directory for a skill name — e.g. a curated plugin skill — the sync leaves it alone and only creates/updates our symlinks. Links pointing into this repo for skills that were deleted here are pruned automatically.
+If Codex (or another tool) already has an unmanaged real directory for a skill name — e.g. a curated plugin skill — the sync leaves it alone. Managed copies in Antigravity are tracked via `.agent-tools-managed`, and skills deleted from this repo are pruned automatically across all targets.
 
 ## OpenCode
 
