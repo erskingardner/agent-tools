@@ -104,7 +104,15 @@ copy_skill() {
     fi
   fi
 
-  rsync -a --delete "$src/" "$dest/"
+  if command -v rsync >/dev/null 2>&1; then
+    rsync -a --delete "$src/" "$dest/"
+  else
+    local tmp
+    tmp="$(mktemp -d "$dest_root/.${name}.XXXXXX")"
+    cp -a "$src/." "$tmp/"
+    rm -rf "$dest"
+    mv "$tmp" "$dest"
+  fi
   printf '%s\n' "$name" >> "$next_manifest"
   echo "  [$tool] $name ($action)"
 }
