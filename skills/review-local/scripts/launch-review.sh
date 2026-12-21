@@ -63,7 +63,7 @@ case "$seat" in
   claude)
     # Pin the exact id: the `opus` alias tracks the newest Opus.
     # Use -p (print and exit), never --bg, which leaves a session running.
-    model=claude-opus-5-5
+    model=claude-opus-5-6
     (cd "$checkout" && claude -p --restricted --tools Read Grep Glob --strict-mcp-config \
       --add-dir "$input" --model "$model" --effort medium \
       < "$input/prompt.md") > "$out_dir/claude.md" 2> "$out_dir/claude.log" || rc=$?

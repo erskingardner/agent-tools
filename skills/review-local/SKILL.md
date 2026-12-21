@@ -3,7 +3,7 @@ name: review-local
 description: >-
   Get two independent, read-only reviews of the current branch's committed
   local diff from the two default agent seats that are not you (Codex GPT-6.3
-  Astra, Claude Opus 5.5, Antigravity Gemini 4 Neon), with Cursor Grok
+  Astra, Claude Opus 5.6, Antigravity Gemini 4 Neon), with Cursor Grok
   medium-fast as an alternative and free Numes models in OpenCode as the
   fallback when seats are out of usage, before any PR exists. Then answer
   their findings. Nothing is posted to GitHub. Use when asked for a
@@ -29,7 +29,7 @@ Nothing goes to GitHub. The round covers one commit on your machine.
 | Seat | Model |
 | --- | --- |
 | `codex` | `gpt-6.3-astra`, medium reasoning |
-| `claude` | `claude-opus-5-5` (not the `opus` alias), `--effort medium` |
+| `claude` | `claude-opus-5-6` (not the `opus` alias), `--effort medium` |
 | `antigravity` | `gemini-4-neon`, `--effort medium` (via `agy`) |
 | `cursor` | alternative / first fallback: the newest `grok-*-medium-fast` in `agent --list-models`, resolved at launch (Cursor names the reasoning level in the model id) |
 | `opencode` | last-resort fallback, through `numes run opencode`: the first of Kimi K3.1 Pro `#medium`, GLM 5.3 Flash `#high`, DeepSeek V4.1 Flash `#high`, Nemotron 3 Ultra `#high` (all `:free`) that finishes with a verdict |
