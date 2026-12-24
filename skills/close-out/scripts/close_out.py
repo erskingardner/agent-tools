@@ -45,9 +45,15 @@ def worktrees() -> list[tuple[Path, str]]:
     return found
 
 
-def pull_requests(state: str, side: str, branch: str) -> list[dict]:
+def position(branch: str) -> tuple[str, Path | None]:
+    """The branch's last commit, and the worktree that has it checked out."""
+    tip = run("git", "rev-parse", "--verify", f"refs/heads/{branch}")
+    return tip, next((path for path, checked_out in worktrees() if checked_out == branch), None)
+
+
+def pull_requests(status: str, side: str, branch: str) -> list[dict]:
     """The pull requests that have the branch as their head or as their base."""
-    return json.loads(run("gh", "pr", "list", "--state", state, f"--{side}", branch,
+    return json.loads(run("gh", "pr", "list", "--state", status, f"--{side}", branch,
                           "--json", "number,headRefOid,baseRefName"))
 
 
@@ -74,14 +80,15 @@ def main() -> int:
 
     run("git", "fetch", "--quiet", "--prune", "origin")
     default = run("git", "symbolic-ref", "refs/remotes/origin/HEAD").removeprefix("refs/remotes/origin/")
-    trees = worktrees()
-    main_checkout = trees[0][0]
+    main_checkout = worktrees()[0][0]
     kept = False
     for branch in branches:
-        tip = run("git", "rev-parse", "--verify", f"refs/heads/{branch}")
-        tree = next((path for path, checked_out in trees if checked_out == branch), None)
+        tip, tree = position(branch)
         landed = where_landed(branch, tip, default)
         reasons, ignored = [], []
+        # Asking GitHub took a moment, and other agents work in this repository too.
+        if position(branch) != (tip, tree):
+            reasons.append("somebody committed to it or checked it out during this check")
         if branch == default:
             reasons.append("it is the default branch")
         elif landed is None:
@@ -96,7 +103,7 @@ def main() -> int:
                 reasons.append(f"{tree} has uncommitted or untracked files: {', '.join(changed)}")
             if tree != main_checkout and Path.cwd().resolve().is_relative_to(tree.resolve()):
                 reasons.append(f"you are inside its worktree; run this from {main_checkout}")
-            for other, _ in trees:
+            for other, _ in worktrees():
                 if tree not in (main_checkout, other) and other.is_relative_to(tree):
                     reasons.append(f"another worktree is inside its worktree: {other}")
 
@@ -118,10 +125,12 @@ def main() -> int:
         elif tree:
             # Not --force: git refuses if the worktree changed since the check above.
             run("git", "worktree", "remove", str(tree), cwd=main_checkout)
-        if run("git", "rev-parse", f"refs/heads/{branch}") != tip:
-            raise RuntimeError(f"kept {branch}: somebody added a commit during the check")
-        # -D, because git cannot tell that a squash merge contains the branch.
-        run("git", "branch", "--quiet", "-D", branch, cwd=main_checkout)
+        # `git branch -D` would delete a commit added since the check. update-ref does not,
+        # but it does not look whether somebody has the branch checked out.
+        if position(branch)[1]:
+            raise RuntimeError(f"kept {branch}: somebody checked it out just now")
+        run("git", "update-ref", "--no-deref", "-d", f"refs/heads/{branch}", tip, cwd=main_checkout)
+        succeeds("git", "config", "--remove-section", f"branch.{branch}")
 
         pushed = run("git", "ls-remote", "origin", f"refs/heads/{branch}").partition("\t")[0]
         if not pushed:

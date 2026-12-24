@@ -1,6 +1,7 @@
 """close_out.py: what landed goes, and nothing that would be lost does."""
 
 import json
+import shutil
 from pathlib import Path
 
 from support import ROOT, RepoTest
@@ -113,6 +114,30 @@ class CloseOutTest(RepoTest):
         self.assertIn("another worktree is inside", self.close_out("--remove", "feature", code=1))
         self.assertTrue((tree / "build/nested/app.txt").exists())
 
+    def test_a_worktree_created_inside_during_the_check_is_kept(self) -> None:
+        tree = self.branch("feature")
+        self.squash_merge(tree)
+        nested = tree / "build/nested"
+        self.pull_requests(merged={7: self.git(tree, "rev-parse", "HEAD")}, meanwhile=(
+            f'git -C "{self.repo}" worktree add -b nested "{nested}"; echo "not committed" > "{nested}/note.txt"'))
+        self.assertIn("another worktree is inside", self.close_out("--remove", "feature", code=1))
+        self.assertEqual((nested / "note.txt").read_text(), "not committed\n")
+
+    def test_a_symbolic_branch_goes_without_its_target(self) -> None:
+        self.git(self.repo, "switch", "-q", "-c", "other")
+        self.git(self.repo, "symbolic-ref", "refs/heads/alias", "refs/heads/master")
+        self.close_out("--remove", "alias")
+        self.assertEqual(self.branches(self.repo), ["master", "other"])
+
+    def test_a_commit_made_after_the_checks_is_not_deleted(self) -> None:
+        tree = self.branch("feature")
+        self.squash_merge(tree)
+        git = shutil.which("git")
+        self.fake_cli("git", f'[[ "$1 $2" != "worktree remove" ]] || {git} -C "{tree}" commit -q --allow-empty -m "Late"\n'
+                             f'exec {git} "$@"')
+        self.close_out("--remove", "feature", code=1)
+        self.assertEqual(self.git(self.repo, "log", "-1", "--format=%s", "feature"), "Late")
+
     def test_a_branch_checked_out_during_the_check_is_not_deleted(self) -> None:
         tree = self.branch("feature")
         self.squash_merge(tree)
@@ -128,7 +153,7 @@ class CloseOutTest(RepoTest):
         head = self.git(tree, "rev-parse", "HEAD")
         self.pull_requests(merged={7: head}, meanwhile=f'git -C "{tree}" commit --allow-empty -m "Made meanwhile"')
         self.close_out("--remove", "feature", code=1)
-        self.assertEqual(self.git(self.repo, "log", "-1", "--format=%s", "feature"), "Made meanwhile")
+        self.assertEqual(self.git(tree, "log", "-1", "--format=%s", "feature"), "Made meanwhile")
 
     def test_a_commit_pushed_during_the_check_is_not_deleted(self) -> None:
         tree = self.branch("feature")
