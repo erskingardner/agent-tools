@@ -159,12 +159,14 @@ bash /abs/path/review-local/scripts/launch-review.sh codex  /abs/review-dir /abs
 
 Tell the user which two seats you started, `HEAD_SHA`, and `OUT_DIR`. You can
 keep working in your own worktree while they run; the round is pinned to
-`HEAD_SHA`.
+`HEAD_SHA`. Before you end a turn with a seat still running, make sure its exit
+will wake you: in T3 Code, pass its task id to `t3_background_wait`. If nothing
+would wake you, stay in the turn until it exits.
 
 A quiet log while a seat runs is normal: these CLIs buffer until they exit.
 If a log already shows a fatal error (bad model id, auth, usage limit), kill
-that seat and count it as failed. Kill and fail any seat still running 30
-minutes after launch. Thirty minutes is a ceiling, not a wait.
+that seat and count it as failed. The script itself stops a seat that is still
+running after 30 minutes, and its exit code 124 fails the seat.
 
 ## Collect
 
