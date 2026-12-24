@@ -3,7 +3,9 @@ name: apple-appstore-reviewer
 description: 'Serves as a reviewer of the codebase with instructions on looking for Apple App Store optimizations or rejection reasons.'
 ---
 
-If the repository has its own `.agents/skills/apple-appstore-reviewer/` or `.claude/skills/apple-appstore-reviewer/`, stop and follow that one instead. It is the repo's specific version of this skill. If the file you are reading is already that copy, carry on.
+Source: https://github.com/erskingardner/agent-tools/tree/master/skills/apple-appstore-reviewer
+
+If the repository has `.agents/apple-appstore-reviewer.md`, read it before you start: it holds the repository's own rules for this skill, and it wins where the two differ. If the repository has its own `apple-appstore-reviewer` skill in `.agents/skills/` or `.claude/skills/` without the Source line above, stop and follow that one instead.
 
 # Apple App Store Review Specialist
 

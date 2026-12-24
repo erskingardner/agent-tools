@@ -1,17 +1,20 @@
 ---
 name: land-change
 description: >-
-  Take a change from an issue or a request to a PR that is ready to merge:
-  confirm the issue is real and not a symptom of a deeper cause, build it
-  test-first, verify locally, get two independent cross-model reviews of the
-  local diff, open the PR, and bring it to green CI with no conflicts. Then
-  stop and report. Merges only when the user asks. Use when asked to fix an
-  issue ("fix #123", an issue URL), build and ship a change, land, open a PR
-  for, enqueue, or merge a change.
+  Take a change from an issue or a request to a merged PR, or to one that is
+  ready to merge: confirm the issue is real and not a symptom of a deeper
+  cause, build it test-first, verify locally, get two independent cross-model
+  reviews of the local diff, open the PR, and bring it to green CI with no
+  conflicts. Merges when the user asks to land, ship or merge, or when the
+  repository's rules say to; otherwise stops and reports. Use when asked to
+  fix an issue ("fix #123", an issue URL), build and ship a change, land, open
+  a PR for, enqueue, or merge a change.
 user-invocable: true
 ---
 
-If the repository has its own `.agents/skills/land-change/` or `.claude/skills/land-change/`, stop and follow that one instead. It is the repo's specific version of this skill. If the file you are reading is already that copy, carry on.
+Source: https://github.com/erskingardner/agent-tools/tree/master/skills/land-change
+
+If the repository has `.agents/land-change.md`, read it before you start: it holds the repository's own rules for this skill, and it wins where the two differ. If the repository has its own `land-change` skill in `.agents/skills/` or `.claude/skills/` without the Source line above, stop and follow that one instead.
 
 # Land a change
 
@@ -19,13 +22,28 @@ Verification and review happen on your machine. The PR carries the change to
 CI. Nothing reaches the default branch any other way: no direct pushes, no
 admin merges, no ruleset bypass.
 
-You own the change until it is a ready PR: CI green, both reviewers say
-merge, no conflicts. Then stop and report (step 6). Merge only when the user
-asks (step 7).
+You own the change until it is merged, or until it is a ready PR if this is
+where you stop: CI green, both reviewers say merge, no conflicts.
 
 Below, `<base>` is the default branch (`gh repo view --json
-defaultBranchRef -q .defaultBranchRef.name`). Check `gh auth status` first;
-if it fails, ask the user to run `gh auth login`.
+defaultBranchRef -q .defaultBranchRef.name`), unless the repository rules name
+another. The commands use `gh`; if your host has its own pull request tools,
+use those for the same steps. Check `gh auth status` first; if it fails, ask
+the user to run `gh auth login`.
+
+## Merge, or stop at a ready PR
+
+Decide before you build, because it decides where you end:
+
+1. Go by what the user said. "Land", "ship" and "merge" mean merge it
+   (step 7). "Open a PR", "don't merge" and "let me review it first" mean
+   stop once the PR is ready (step 6).
+2. If they did not say, go by the repository rules.
+3. If those do not say either, stop once the PR is ready.
+
+Some things stop you either way: a review that does not converge (step 3), a
+failure you cannot classify or a second flake, and a human review that blocks
+the merge (step 5).
 
 ## 0. Start from an issue
 
@@ -58,9 +76,10 @@ Before writing code, read review-local's
 the standard you build to, and the reviewers in step 3 judge the change
 against the same two files.
 
-Work on a new branch off `origin/<base>`, never on `<base>` itself. If the
-repo requires signed commits (the base branch's rules, or its `AGENTS.md`),
-sign every commit as you make it, so nothing is rewritten after review.
+Work on a new branch off `origin/<base>`, in your own checkout, never on
+`<base>` itself. If the repo requires signed commits (the base branch's rules,
+or its `AGENTS.md`), sign every commit as you make it, so nothing is rewritten
+after review.
 
 - **Design it twice.** Unless the change is trivial (a one-line fix, a
   rename), sketch two genuinely different approaches before coding: where
@@ -82,7 +101,8 @@ Commit when it works.
 
 ## 2. Verify locally
 
-Find what the repository asks for before a change lands, in this order:
+Run what the repository rules list. Without a list there, find what the
+repository asks for before a change lands, in this order:
 
 1. The Verification (or Testing, or Before you commit) section of the root
    `AGENTS.md` or `CLAUDE.md`, and of the nearest one for each changed file.
@@ -101,19 +121,19 @@ unrelated, `git fetch origin <base>` and run it on the merge-base in a
 temporary worktree (`git worktree add --detach <tmp> "$(git merge-base HEAD
 origin/<base>)"`), never by checking it out in your own; remove the worktree
 afterwards. If it fails there too, note that in the PR. If it passes there,
-your change broke it. Tests with real sockets or
-timing can stretch on a loaded machine: rerun a failure alone before judging
-it.
+your change broke it. Tests with real sockets or timing can stretch on a
+loaded machine: rerun a failure alone before judging it.
+
+Keep a list of the commands you ran; the PR names them.
 
 ## 3. Review locally
 
 Get two independent reviews of the whole local diff from the model families
-that are not yours, using the `review-local` skill (default seats: `codex`,
-`claude`, and `antigravity` with Gemini 4 Neon, with `cursor` as an alternative
-and `opencode` as fallback). Its context file holds
-the issue or the user's request, and the two designs from step 1 with why you
-chose one. You are the author: you do not review
-your own change, and you do not decide alone that it is good enough.
+that are not yours, using the `review-local` skill, which names the seats. Its
+context file holds the issue or the user's request, and the two designs from
+step 1 with why you chose one. If `<base>` is not the default branch, give
+every round `--base origin/<base>`. You are the author: you do not review your
+own change, and you do not decide alone that it is good enough.
 
 - Reviewers are read-only. They report findings; you make every change.
 - Check a finding's premise before acting on it. When you reject one, say why
@@ -122,27 +142,40 @@ your own change, and you do not decide alone that it is good enough.
   again.
 - You are done when both reviewers say `VERDICT: merge` on the same head
   commit. Record that commit as the **reviewed head**.
-- A later change of HEAD keeps the verdicts only when the files are exactly
-  the same: `git rev-parse HEAD^{tree}` equals `git rev-parse
-  <reviewed-head>^{tree}`. That covers a reworded message or an added
-  signature. The new HEAD then becomes the reviewed head. Anything else,
-  including any rebase, needs a new round; there is no exception for small
-  fixes. To make that rarer, rebase onto `origin/<base>` before the final
-  round.
 
-Count the rounds; the report in step 6 says how many it took.
+Count the rounds; your report says how many it took.
 
-### When review does not converge
+**When the verdicts still hold.** A later HEAD keeps them in exactly two
+cases, and then becomes the reviewed head. Anything else needs a new round,
+with no exception for small fixes.
 
-As soon as a round's verdicts are in, before fixing anything, apply
-review-local's "When review does not converge": when to stop, what stopping
-means, what to report, and how far the user's answer lets you go.
+1. **Same files.** `git rev-parse HEAD^{tree}` equals `git rev-parse
+   <reviewed-head>^{tree}`: a reworded message, an added trailer or signature.
+2. **Clean rebase.** A rebase onto a newer `<base>` that applied without
+   conflicts or edits and left every commit's patch unchanged. Note the old
+   base and head before you rebase (`git merge-base HEAD origin/<base>`,
+   `git rev-parse HEAD`), and afterwards run:
+
+   ```sh
+   git range-diff <old-base>..<old-head> origin/<base>..HEAD
+   ```
+
+   Every line must show `=`. A `!`, `<` or `>` needs a new round. Redo step 2
+   on the rebased head either way: that catches your change breaking against
+   the new base.
+
+To need a rebase less often, rebase onto `origin/<base>` before the final
+round.
+
+**When review does not converge.** As soon as a round's verdicts are in,
+before fixing anything, apply review-local's "When review does not converge".
+It says when to stop patching, who decides, and what to report.
 
 ## 4. Open the PR
 
-Push the branch and open a ready (not draft) PR with a description from the `gh-create-pr` skill, including its
-Verification section. Put `Fixes #<n>` below Problem and Fix when there is an
-issue.
+Push the branch and open a ready (not draft) PR with a description from the
+`gh-create-pr` skill, including its Verification section. Put `Fixes #<n>`
+below Problem and Fix when there is an issue.
 
 ## 5. Make it ready
 
@@ -150,19 +183,28 @@ The PR is ready when its head is the reviewed head (step 3), its required
 checks pass, and it can merge without conflicts. Read its state:
 
 ```sh
-gh pr view <pr> --json headRefOid,mergeable,mergeStateStatus,reviewDecision
+gh pr view <pr> --json headRefOid,isDraft,mergeable,mergeStateStatus,reviewDecision,latestReviews
 ```
 
-`headRefOid` must be the reviewed head. Then act on
-`mergeStateStatus`:
+`headRefOid` must be the reviewed head, and `isDraft` must be `false`: a draft
+is never ready, even when `mergeStateStatus` says `CLEAN`.
+
+**A human review that asks for changes blocks the merge**, whatever
+`mergeStateStatus` says. Look for `CHANGES_REQUESTED` in `reviewDecision` and
+in every entry of `latestReviews`: where no approval is required, GitHub
+leaves `reviewDecision` empty. Stop and report (step 6), unless the user or
+the repository rules call that reviewer advisory.
+
+Then act on `mergeStateStatus`:
 
 | State | Meaning | What to do |
 | --- | --- | --- |
-| `CLEAN`, `HAS_HOOKS` | Checks pass, nothing blocks | Ready: step 6 |
+| `CLEAN`, `HAS_HOOKS` | Checks pass, nothing blocks | Ready: step 6 or 7 |
 | `UNSTABLE` | A non-required check failed | Classify it with the table below; ready once it is not yours |
-| `BEHIND` | The base moved and the branch must be up to date | Rebase on `origin/<base>`, redo step 2, redo step 3 (a rebase needs a new round), push, check again |
+| `BEHIND` | The base moved and the branch must be up to date | Rebase on `origin/<base>`, redo step 2, and step 3 unless the rebase was clean; push, check again. After the third `BEHIND` in a row, stop and report |
 | `DIRTY` | Conflicts | Rebase and resolve, redo steps 2 and 3, push, check again |
-| `BLOCKED` | Required checks pending or failing, or a required human review | Wait for checks (below). If only a human approval is missing (`reviewDecision: REVIEW_REQUIRED`), it is ready: step 6 |
+| `BLOCKED` | Required checks pending or failing, a required human review, or another branch rule | Wait for checks (below). If only a human approval is missing (`reviewDecision: REVIEW_REQUIRED`), it is ready: step 6. If checks are green and no review blocks, look for unresolved review threads, unsigned commits and pending rule checks, and report the exact blocker |
+| `DRAFT` | A draft | Finish the steps above, `gh pr ready <pr>`, check again |
 | `UNKNOWN` | GitHub is still computing | Check again shortly |
 
 To wait for checks, use your host's PR watching if it has it, instead of a
@@ -193,7 +235,7 @@ Human review comments that arrive on the PR are handled with the
 
 ## 6. Stop and report
 
-Stop here and tell the user, in a few lines:
+When you stop at a ready PR, tell the user, in a few lines:
 
 ```text
 <PR URL> is ready for you to review and merge.
@@ -203,14 +245,17 @@ Stop here and tell the user, in a few lines:
   you filed, a stated limitation, or a human approval still required.>
 ```
 
-Nothing else: no finding lists, no round-by-round history, no diff tour.
+Nothing else: no finding lists, no round-by-round history, no diff tour. If
+the user then asks you to merge, go to step 7.
 
-## 7. Merge (only when asked)
+## 7. Merge
 
-Merge only when the user asks, and only the head that was verified and
-reviewed: confirm `headRefOid` is still the reviewed head.
+Merge only the head that was verified and reviewed. Right before you merge,
+read the PR's state again as in step 5: `headRefOid` is still the reviewed
+head, and nothing new blocks it.
 
-Check whether the base branch has a merge queue:
+If the base branch has a merge queue, follow
+[merge-queue.md](merge-queue.md) instead of the command below. To check:
 
 ```sh
 gh api graphql -F owner='{owner}' -F repo='{repo}' -F branch="<base>" -f query='
@@ -219,66 +264,17 @@ query($owner: String!, $repo: String!, $branch: String!) {
 }' -q '.data.repository.mergeQueue.id'
 ```
 
-**Without a merge queue**, merge with the method the repo allows (squash
-unless the repo says otherwise), pinned to that head:
+Merge with the method the repo allows (squash unless the repo says
+otherwise), pinned to that head:
 
 ```sh
 gh pr merge <pr> --squash --match-head-commit <sha>
 ```
 
-**With a merge queue**, enqueue that head. `expectedHeadOid` makes the
-enqueue fail if the PR head has moved:
-
-```sh
-gh api graphql \
-  -f query='mutation($id: ID!, $oid: GitObjectID!) { enqueuePullRequest(input: {pullRequestId: $id, expectedHeadOid: $oid}) { mergeQueueEntry { position } } }' \
-  -f id="$(gh pr view <pr> --json id -q .id)" \
-  -f oid=<sha>
-```
-
-An enqueue refused with `Required status check "<name>" is expected` means CI
-has not finished on the head yet. Wait and enqueue again. Do not use `gh pr
-merge` on a queued branch.
-
-Then own the queue run until the PR merges. Use your host's PR watching if it
-has it; otherwise check every few minutes:
-
-```sh
-gh api graphql -F owner='{owner}' -F repo='{repo}' -F n=<pr> -f query='
-query($owner: String!, $repo: String!, $n: Int!) {
-  repository(owner: $owner, name: $repo) {
-    pullRequest(number: $n) {
-      state isInMergeQueue
-      timelineItems(last: 1, itemTypes: [ADDED_TO_MERGE_QUEUE_EVENT, REMOVED_FROM_MERGE_QUEUE_EVENT]) {
-        nodes {
-          __typename
-          ... on AddedToMergeQueueEvent { createdAt }
-          ... on RemovedFromMergeQueueEvent { createdAt reason }
-        }
-      }
-    }
-  }
-}'
-```
-
-Judge only the latest queue event:
-
-- `state: MERGED`: done.
-- Latest is `AddedToMergeQueueEvent`: queued, keep waiting. A rebuild because
-  a PR ahead of yours failed is not your failure.
-- Latest is `RemovedFromMergeQueueEvent` after your enqueue, with the PR
-  still `OPEN`: the queue ejected it, and `reason` says why. Find its run
-  (its branch is `gh-readonly-queue/<base>/pr-<pr>-<sha>`):
-
-  ```sh
-  gh run list --event merge_group --limit 50 \
-    --json databaseId,headBranch,conclusion,createdAt,workflowName \
-    --jq '.[] | select(.headBranch | startswith("gh-readonly-queue/<base>/pr-<pr>-"))'
-  ```
-
-  Classify the failure with the step 5 table, fix it, bring the PR back to
-  ready, and enqueue again.
-- No queue event since your enqueue: not recorded yet, check again.
+If it is refused because the branch is out of date, treat it as `BEHIND`.
+Never use `--admin`. Do not use `--auto` either: it stays armed when someone
+pushes, and the head is checked only when you turn it on, so a later,
+unreviewed commit could merge.
 
 After the merge, confirm the merge commit (`gh pr view <pr> --json
 mergeCommit`), delete the branch and your worktree, and report the merged

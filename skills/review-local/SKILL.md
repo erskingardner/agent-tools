@@ -13,7 +13,9 @@ description: >-
 user-invocable: true
 ---
 
-If the repository has its own `.agents/skills/review-local/` or `.claude/skills/review-local/`, stop and follow that one instead. It is the repo's specific version of this skill. If the file you are reading is already that copy, carry on.
+Source: https://github.com/erskingardner/agent-tools/tree/master/skills/review-local
+
+If the repository has `.agents/review-local.md`, read it before you start: it holds the repository's own rules for this skill, and it wins where the two differ. If the repository has its own `review-local` skill in `.agents/skills/` or `.claude/skills/` without the Source line above, stop and follow that one instead.
 
 # Review a local change
 
@@ -22,7 +24,8 @@ are not you, collect their verdicts, and answer their findings. Reviewers
 never edit, commit, push or post; the only thing a review produces is its
 final message.
 
-Nothing goes to GitHub. The round covers one commit on your machine.
+Nothing goes to GitHub. A round covers the branch's commits through one pinned
+head on your machine.
 
 ## Seats
 
@@ -58,8 +61,8 @@ default seat (for example `antigravity` when Cursor is the host) → `cursor` �
 `opencode`. If none remains, stop. Tell the user which seat you replaced and
 why. If the other seat already finished on the same `HEAD_SHA`, its verdict
 stands: prepare a round with the replacement alone, with the same `--round`,
-`--notes` and `--user-approved` as the round it replaces (`prepare-round.sh
-cursor --round <n> --context ...`, or `opencode`). The `opencode` seat tries
+`--notes` and approval flag as the round it replaces (`prepare-round.sh cursor
+--round <n> --context ...`, or `opencode`). The `opencode` seat tries
 its models in order and moves to the next only when one exits nonzero or ends
 without a verdict; the review's first line names the model that answered, and
 `opencode.log` records each attempt.
@@ -83,21 +86,23 @@ allow rules, so a launch does not stall on a prompt.
 
 | Script | Does |
 | --- | --- |
-| `prepare-round.sh <seat-a> [<seat-b>] --round n [--user-approved] [--context file] [--notes file] [--base ref]` | Fetches, finds the merge-base with the default branch, makes each seat's checkout and read-only input (diff, context, guidelines, prompt), and prints `REVIEW_DIR`, `OUT_DIR`, `BASE`, `HEAD_SHA`, `ROUND`. Refuses a round past 3 without `--user-approved` |
-| `launch-review.sh <seat> <review-dir> <out-dir>` | Runs one seat with its restriction flags. Review → `<out-dir>/<seat>.md`, stamped with the seat and model; log → `<out-dir>/<seat>.log` |
-| `check-seat.sh <seat> <review-dir> <out-dir> <exit-code>` | Decides one seat: exit 0, a final `VERDICT:` line, and a checkout with no writes |
+| `prepare-round.sh <seat-a> [<seat-b>] --round n [--arbiter] [--arbiter-approved \| --user-approved] [--context file] [--notes file] [--base ref]` | Fetches, finds the merge-base with the default branch, makes each seat's checkout and read-only input (diff, commits, context, notes, repository rules, guidelines, prompt), and prints `REVIEW_DIR`, `OUT_DIR`, `BASE`, `HEAD_SHA`, `ROUND`. Refuses a round past 3 without `--arbiter-approved` (round 4 only) or `--user-approved`. `--arbiter` prepares a Staff Arbiter round |
+| `launch-review.sh <seat> <review-dir> <out-dir>` | Runs one seat with its restriction flags, at higher effort in an Arbiter round. Review → `<out-dir>/<seat>.md`, stamped with the seat and model; log → `<out-dir>/<seat>.log` |
+| `check-seat.sh <seat> <review-dir> <out-dir> <exit-code>` | Decides one seat: exit 0, a final `VERDICT:` line (`ARBITER_VERDICT:` in an Arbiter round), and a checkout with no writes |
 | `cleanup-round.sh <review-dir>` | Removes the round's checkouts and inputs |
 
 ## Prepare a round
 
 **Commit first.** `prepare-round.sh` refuses to run with uncommitted or
-untracked files, so every verdict covers exactly what you will ship.
+untracked files, so every verdict covers exactly what you will ship. It also
+refuses a shallow clone, where the merge-base can be wrong.
 
 **Write the context.** Reviewers judge whether the change should exist, not
 only whether the code is right, so they need to know what it is for. Write a
 short file in your scratch space: the issue (`gh issue view <n> --comments`)
-or the user's request, plus any constraints they gave, and the designs you
-considered with why you chose one. Then, from the repository:
+or the user's request, plus any constraints they gave, the designs you
+considered with why you chose one, and the results of the checks you ran on
+this head. Then, from the repository:
 
 ```sh
 bash /abs/path/review-local/scripts/prepare-round.sh claude codex --round 1 --context /abs/context.md
@@ -107,12 +112,17 @@ bash /abs/path/review-local/scripts/prepare-round.sh claude codex --round 1 --co
 review, and each round after you answer findings adds one. A seat rerun after
 a failure, or a fallback replacing a seat, keeps the round's number. Once both
 seats have said merge on some head, the count is over: a later round (after a
-rebase, say) starts again at 1. The script refuses a round past 3 unless you
-pass `--user-approved` (see [When review does not
+rebase that hit a conflict, say) starts again at 1. A clean rebase needs no
+new round (land-change step 3). The script refuses a round past 3 unless the
+Staff Arbiter or the user allowed it (see [When review does not
 converge](#when-review-does-not-converge)).
 
-The prompt tells each reviewer to read the repo's `AGENTS.md`/`CLAUDE.md`
-files, then:
+**Repository rules reach the reviewers too.** Each seat gets
+`.agents/review-local.md` as it is at the merge-base, so a branch cannot loosen
+its own review.
+
+The prompt tells each reviewer to read those rules and the repo's
+`AGENTS.md`/`CLAUDE.md` files, then:
 
 1. **Question the need**: is the change needed now, does it treat a symptom
    rather than the root cause, is there a smaller change (including none)?
@@ -127,11 +137,15 @@ failure scenario or cost, and a fix. The review ends in `VERDICT: merge` when
 no blocker or should-fix remains, and `VERDICT: changes-needed` otherwise.
 Minor findings never block a merge. A rare edge case is minor when its effect
 is recoverable, and a should-fix when it can lose data, open a security hole
-or leave state that cannot recover.
+or leave state that cannot recover. Evidence that is missing for a material
+risk blocks a merge too, but it is a gap to close, not a confirmed defect.
 
-For a later round, write the previous findings and your answer to each
-(fixed in `<sha>`, or rejected and why) to a file in your scratch space, and
-pass it as `--notes`. The base defaults to `origin/HEAD`.
+For a later round, write the previous reviewed head, its findings and your
+answer to each (fixed in `<sha>`, or rejected and why) to a file in your
+scratch space, and pass it as `--notes`. Include evidence a read-only reviewer
+cannot get, such as test output. From round 2 the prompt holds reviewers to
+the earlier findings and what the fixes changed: on code they have already
+seen, only a blocker may be new. The base defaults to `origin/HEAD`.
 
 ## Launch
 
@@ -165,9 +179,9 @@ away: the seat, the reason, the log excerpt and any paths it wrote. Then
 check that seat's launch flags.
 
 If a seat fails, rerun it once in a freshly prepared round with the same
-`--round`, `--notes` and `--user-approved` (one that is out of usage goes to
-its fallback instead). If it fails again, stop and tell the user; one review
-is not enough.
+`--round`, `--notes` and approval flag (one that is out of usage goes to its
+fallback instead). If it fails again, stop and tell the user; one review is
+not enough.
 
 When both seats are decided, run `cleanup-round.sh` on `REVIEW_DIR`. Keep
 `OUT_DIR` until you have answered the findings.
@@ -180,10 +194,11 @@ to take.
 **Check whether to stop first.** Before you fix anything, check this round
 against [When review does not converge](#when-review-does-not-converge). If
 it says stop, do not patch or commit: check premises only as far as the
-report needs, write the report and end your turn.
+Arbiter's notes or the report need, and go on as that section says.
 
 - Check each finding's premise before acting on it: run the test it says
-  fails, build what it says does not compile, read the code it cites.
+  fails, build what it says does not compile, read the code it cites. Answer
+  a gap with evidence; a gap alone does not justify a patch.
 - Fix what is real, surgically. Rerun the tests the fix touches, and commit.
 - When you reject a finding, write down why, with the evidence. That goes in
   the next round's `--notes`.
@@ -222,6 +237,40 @@ Signs of a flawed design or request:
 - A fix that works only by assuming something the system does not guarantee
   (timing, ordering, sizes, a trusted peer).
 
+### Staff Arbiter first
+
+Before you interrupt the user, ask a **Staff Arbiter**: one seat, or two, at
+higher effort, with the same scripts and the same restrictions. Skip it and go
+straight to the user when a fix would weaken a documented invariant.
+
+Pick `codex`, `claude` or `antigravity`: not your own seat, and not one of the
+round's reviewers if another is available. Group the findings of every round,
+with your answers, in the notes file:
+
+```sh
+bash /abs/path/review-local/scripts/prepare-round.sh <seat> --round <n> --arbiter --context /abs/context.md --notes /abs/arbiter-notes.md
+```
+
+`<n>` is the round that did not converge. Launch, check and clean up as usual.
+The review ends in one of:
+
+- `ARBITER_VERDICT: override-merge`: what remains is not worth blocking on, and
+  the head is safe to ship. It counts as the missing merge verdict. Say so
+  wherever you report the review.
+- `ARBITER_VERDICT: one-more-round`: a narrow, well-defined defect remains. Do
+  exactly what the Arbiter says, then run the next round, with
+  `--arbiter-approved` if that is round 4. If it ends without two merge
+  verdicts, go to the user.
+- `ARBITER_VERDICT: redesign`: the design is flawed. Rework it once along the
+  Arbiter's lines, starting again at round 1. If that does not converge
+  either, go to the user without another Arbiter.
+- `ARBITER_VERDICT: escalate-human`: the decision is the user's.
+
+If two Arbiter seats disagree, treat it as `escalate-human`. Do not run a
+third.
+
+### Going to the user
+
 **Stopping means ending your turn with a report.** If a seat is still
 running, wait for its verdict first, but do not start fixing anything. Then
 step back. Reread the original request and its issue, and the whole branch,
@@ -238,7 +287,8 @@ they decide with concrete context:
 
 - the request as you understood it, and anything in it that now looks wrong;
 - what you built and why;
-- the findings across all rounds, grouped by root cause rather than by round;
+- the findings across all rounds, grouped by root cause rather than by round,
+  and what the Arbiter said;
 - the flaw you think is behind them, with your evidence;
 - two or three ways forward (for example a different design, a narrower scope,
   accepting a stated limitation, or reworking the request), each with its

@@ -27,10 +27,15 @@ verdict=""
 if [[ -f "$review" ]]; then
   verdict="$(grep -v '^[[:space:]]*$' "$review" | tail -1 | tr -d '\r' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' || true)"
 fi
-case "$verdict" in
-  "VERDICT: merge" | "VERDICT: changes-needed") ;;
+# prepare-round.sh records the kind of round. Only a Staff Arbiter may give an
+# Arbiter verdict, and an ordinary one from it decides nothing.
+mode="$(cat "$review_dir/.mode" 2>/dev/null || echo review)"
+case "$mode:$verdict" in
+  "review:VERDICT: merge" | "review:VERDICT: changes-needed") ;;
+  "arbiter:ARBITER_VERDICT: override-merge" | "arbiter:ARBITER_VERDICT: one-more-round") ;;
+  "arbiter:ARBITER_VERDICT: redesign" | "arbiter:ARBITER_VERDICT: escalate-human") ;;
   *)
-    echo "FAIL $seat: $review does not end with a VERDICT line"
+    echo "FAIL $seat: $review does not end with a VERDICT line for this $mode round"
     failed=1
     ;;
 esac

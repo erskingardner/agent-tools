@@ -1,0 +1,136 @@
+"""The review-local scripts: what each seat is given, how it is run, what counts."""
+
+from pathlib import Path
+
+from support import ROOT, RepoTest
+
+SCRIPTS = ROOT / "skills/review-local/scripts"
+
+
+class ReviewLocalTest(RepoTest):
+    def setUp(self) -> None:
+        super().setUp()
+        self.repo = self.clone_of("project", {"app.txt": "one\n", ".agents/review-local.md": "BASE RULE\n"})
+        self.git(self.repo, "switch", "-q", "-c", "topic")
+        self.notes = self.tmp / "notes.md"
+        self.notes.write_text("FINDING 1: fixed\n")
+
+    def prepare(self, *args: object, code: int = 0) -> dict[str, Path]:
+        done = self.run_cmd("bash", SCRIPTS / "prepare-round.sh", *args, cwd=self.repo, code=code)
+        printed = dict(line.split("=", 1) for line in done.stdout.splitlines())
+        return {key: Path(printed[key]) for key in ("REVIEW_DIR", "OUT_DIR") if key in printed}
+
+    def launch(self, seat: str, round_: dict[str, Path], code: int = 0) -> None:
+        self.run_cmd("bash", SCRIPTS / "launch-review.sh", seat, round_["REVIEW_DIR"], round_["OUT_DIR"],
+                     cwd=self.repo, code=code)
+
+    def check(self, seat: str, round_: dict[str, Path], launch_code: int = 0, code: int = 0) -> str:
+        return self.run_cmd("bash", SCRIPTS / "check-seat.sh", seat, round_["REVIEW_DIR"], round_["OUT_DIR"],
+                            launch_code, cwd=self.repo, code=code).stdout
+
+    def test_rounds_past_the_limit_need_an_approval_that_covers_them(self) -> None:
+        self.commit(self.repo, {"app.txt": "two\n"})
+        self.prepare("codex", "--round", 2, code=2)  # no --notes
+        later = ("--notes", self.notes)
+        self.prepare("codex", "--round", 3, *later)
+        self.prepare("codex", "--round", 4, *later, code=3)
+        self.prepare("codex", "--round", 4, "--arbiter-approved", *later)
+        self.prepare("codex", "--round", 5, "--arbiter-approved", *later, code=3)
+        self.prepare("codex", "--round", 5, "--user-approved", *later)
+
+    def test_reviewers_get_the_rules_of_the_base_not_of_the_branch(self) -> None:
+        self.commit(self.repo, {"app.txt": "two\n", ".agents/review-local.md": "LOOSER RULE\n"})
+        inputs = self.prepare("claude", "--round", 1)["REVIEW_DIR"] / "claude-input"
+        self.assertEqual((inputs / "repo-rules.md").read_text(), "BASE RULE\n")
+        self.assertIn(str(inputs / "repo-rules.md"), (inputs / "prompt.md").read_text())
+
+    def test_a_repository_without_rules_is_not_told_to_read_them(self) -> None:
+        self.repo = self.clone_of("plain", {"app.txt": "one\n"})
+        self.git(self.repo, "switch", "-q", "-c", "topic")
+        self.commit(self.repo, {"app.txt": "two\n"})
+        inputs = self.prepare("claude", "--round", 1)["REVIEW_DIR"] / "claude-input"
+        self.assertNotIn("repo-rules.md", (inputs / "prompt.md").read_text())
+
+    def test_a_series_is_shown_commit_by_commit(self) -> None:
+        self.commit(self.repo, {"app.txt": "temporary\n"}, "First")
+        self.commit(self.repo, {"app.txt": "final\n"}, "Second")
+        inputs = self.prepare("claude", "--round", 1)["REVIEW_DIR"] / "claude-input"
+        self.assertNotIn("temporary", (inputs / "change.diff").read_text())
+        self.assertIn("+temporary", (inputs / "commits.txt").read_text())
+
+    def test_later_rounds_lock_the_scope_and_carry_the_notes(self) -> None:
+        self.commit(self.repo, {"app.txt": "two\n"})
+        first = self.prepare("claude", "--round", 1)["REVIEW_DIR"] / "claude-input/prompt.md"
+        self.assertNotIn("scope lock", first.read_text())
+        inputs = self.prepare("claude", "--round", 2, "--notes", self.notes)["REVIEW_DIR"] / "claude-input"
+        self.assertIn("Round 2 re-review scope lock", (inputs / "prompt.md").read_text())
+        self.assertEqual((inputs / "notes.md").read_text(), self.notes.read_text())
+
+    def test_refuses_what_would_not_be_the_shipped_change(self) -> None:
+        self.commit(self.repo, {"app.txt": "two\n"})
+        (self.repo / "stray.txt").write_text("not committed\n")
+        self.prepare("codex", "--round", 1, code=1)
+        (self.repo / "stray.txt").unlink()
+        self.commit(self.tmp / "project-origin", {"app.txt": "three\n"})
+        self.run_cmd("git", "clone", "-q", "--depth", "1", f"file://{self.tmp / 'project-origin'}", "shallow",
+                     cwd=self.tmp)
+        self.repo = self.tmp / "shallow"
+        self.git(self.repo, "switch", "-q", "-c", "topic")
+        self.commit(self.repo, {"app.txt": "four\n"})
+        self.prepare("codex", "--round", 1, code=1)
+
+    def test_a_seat_runs_its_model_at_the_effort_of_the_round(self) -> None:
+        self.commit(self.repo, {"app.txt": "two\n"})
+        self.fake_cli("codex", 'echo "$@"; while [[ $1 != -o ]]; do shift; done; echo "VERDICT: merge" > "$2"')
+        self.fake_cli("claude", 'echo "$@" >&2; echo "VERDICT: merge"')
+        for flags, codex_effort, claude_effort in (((), "medium", "medium"), (("--arbiter",), "high", "max")):
+            round_ = self.prepare("codex", "claude", "--round", 3, "--notes", self.notes, *flags)
+            self.launch("codex", round_)
+            self.launch("claude", round_)
+            self.assertIn(f'model_reasoning_effort="{codex_effort}"', (round_["OUT_DIR"] / "codex.log").read_text())
+            self.assertIn(f"--effort {claude_effort}", (round_["OUT_DIR"] / "claude.log").read_text())
+            self.assertTrue((round_["OUT_DIR"] / "codex.md").read_text().startswith("Reviewer: codex seat, model `"))
+
+    def test_a_failed_cli_fails_its_seat_even_with_a_verdict(self) -> None:
+        self.commit(self.repo, {"app.txt": "two\n"})
+        self.fake_cli("claude", 'echo "VERDICT: merge"; exit 7')
+        round_ = self.prepare("claude", "--round", 1)
+        self.launch("claude", round_, code=7)
+        self.check("claude", round_, launch_code=7, code=1)
+
+    def test_only_the_verdicts_of_the_kind_of_round_count(self) -> None:
+        self.commit(self.repo, {"app.txt": "two\n"})
+        review = self.prepare("codex", "--round", 1)
+        arbiter = self.prepare("codex", "--round", 3, "--arbiter", "--notes", self.notes)
+        plain = ("VERDICT: merge", "VERDICT: changes-needed")
+        final = tuple(f"ARBITER_VERDICT: {v}" for v in ("override-merge", "one-more-round", "redesign", "escalate-human"))
+        for round_, accepted, refused in ((review, plain, final), (arbiter, final, plain)):
+            for verdict in accepted:
+                (round_["OUT_DIR"] / "codex.md").write_text(f"Reasons\n\n{verdict}\n")
+                self.assertIn(f"OK codex: {verdict}", self.check("codex", round_))
+            for verdict in (*refused, "No verdict", f"So: {accepted[0]}"):
+                (round_["OUT_DIR"] / "codex.md").write_text(f"Reasons\n\n{verdict}\n")
+                self.check("codex", round_, code=1)
+
+    def test_a_seat_that_wrote_into_its_checkout_fails(self) -> None:
+        self.commit(self.repo, {"app.txt": "two\n", ".gitignore": "build/\n"})
+        round_ = self.prepare("codex", "--round", 1)
+        (round_["OUT_DIR"] / "codex.md").write_text("VERDICT: merge\n")
+        (round_["REVIEW_DIR"] / "codex/build").mkdir()
+        (round_["REVIEW_DIR"] / "codex/build/out").write_text("ignored, but still a write\n")
+        self.assertIn("build/", self.check("codex", round_, code=1))
+
+    def test_an_arbiter_needs_the_findings_and_a_seat_that_can_think_harder(self) -> None:
+        self.commit(self.repo, {"app.txt": "two\n"})
+        self.prepare("codex", "--round", 1, "--arbiter", code=2)
+        self.prepare("opencode", "--round", 3, "--arbiter", "--notes", self.notes, code=2)
+
+    def test_cleanup_leaves_nothing_registered_and_keeps_the_reviews(self) -> None:
+        self.commit(self.repo, {"app.txt": "two\n"})
+        round_ = self.prepare("codex", "claude", "--round", 1)
+        (round_["OUT_DIR"] / "codex.md").write_text("VERDICT: merge\n")
+        self.run_cmd("bash", SCRIPTS / "cleanup-round.sh", round_["REVIEW_DIR"], cwd=self.tmp)
+        self.assertFalse(round_["REVIEW_DIR"].exists())
+        self.assertEqual(len(self.git(self.repo, "worktree", "list").splitlines()), 1)
+        self.assertTrue((round_["OUT_DIR"] / "codex.md").exists())
+        self.run_cmd("bash", SCRIPTS / "cleanup-round.sh", self.repo, cwd=self.tmp, code=2)

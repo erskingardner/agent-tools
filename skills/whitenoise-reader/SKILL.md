@@ -3,7 +3,9 @@ name: whitenoise-reader
 description: Query the White Noise V5 audit reader (https://goggles.ipf.dev/v1) to investigate a Marmot/MLS group from MDK audit records. Use when an agent needs a group's per-source epoch history, convergence or fork evidence, Welcome delivery chains, recovery obligations and attempts, or workload counts, or needs to fetch the original audit records behind a finding. Requires a reader bearer token (wnar_...) stored locally.
 ---
 
-If the repository has its own `.agents/skills/whitenoise-reader/` or `.claude/skills/whitenoise-reader/`, stop and follow that one instead. It is the repo's specific version of this skill. If the file you are reading is already that copy, carry on.
+Source: https://github.com/erskingardner/agent-tools/tree/master/skills/whitenoise-reader
+
+If the repository has `.agents/whitenoise-reader.md`, read it before you start: it holds the repository's own rules for this skill, and it wins where the two differ. If the repository has its own `whitenoise-reader` skill in `.agents/skills/` or `.claude/skills/` without the Source line above, stop and follow that one instead.
 
 # White Noise audit reader
 
