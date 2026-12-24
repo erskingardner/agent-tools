@@ -299,5 +299,5 @@ pushes, and the head is checked only when you turn it on, so a later,
 unreviewed commit could merge.
 
 After the merge, confirm the merge commit (`gh pr view <pr> --json
-mergeCommit`), delete the branch and your worktree, and report the merged
-commit in one line.
+mergeCommit`), remove the branch and your worktree as the `close-out` skill
+says, and report the merged commit in one line.
