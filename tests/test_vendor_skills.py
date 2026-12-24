@@ -60,6 +60,14 @@ class VendorSkillsTest(RepoTest):
         self.vendor("land", code=1)
         self.assertEqual((self.skills / "land/SKILL.md").read_text(), "our own\n")
 
+    def test_a_symlink_out_of_the_repository_is_not_followed(self) -> None:
+        shared = self.tmp / "shared"
+        (shared / "land").mkdir(parents=True)
+        (self.target / ".agents").mkdir()
+        self.skills.symlink_to(shared)
+        self.vendor("review", code=1)
+        self.assertEqual([path.name for path in shared.iterdir()], ["land"])
+
     def test_an_unknown_skill_changes_nothing(self) -> None:
         self.vendor("land")
         before = (self.skills / ".vendored").read_text()

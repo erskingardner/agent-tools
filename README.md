@@ -54,8 +54,8 @@ if the repository carries them:
 ./scripts/vendor-skills.sh ../some-repo                # update
 ```
 
-`land-change` works with `review-local`, `gh-create-pr` and `test-audit`, so
-add those with it.
+`land-change` hands parts of its work to `review-local`, `gh-create-pr`,
+`test-audit` and `gh-address-comments`, so add those with it.
 
 The copies are exact and come from the published `master`. If somebody edited
 one in place, the script refuses to overwrite it: move the edit into

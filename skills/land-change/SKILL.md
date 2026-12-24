@@ -173,9 +173,10 @@ It says when to stop patching, who decides, and what to report.
 
 ## 4. Open the PR
 
-Push the branch and open a ready (not draft) PR with a description from the
-`gh-create-pr` skill, including its Verification section. Put `Fixes #<n>`
-below Problem and Fix when there is an issue.
+Push the branch and open a ready (not draft) PR into `<base>` (`gh pr create
+--base <base>`), with a description from the `gh-create-pr` skill, including
+its Verification section. Put `Fixes #<n>` below Problem and Fix when there is
+an issue.
 
 ## 5. Make it ready
 
@@ -183,11 +184,12 @@ The PR is ready when its head is the reviewed head (step 3), its required
 checks pass, and it can merge without conflicts. Read its state:
 
 ```sh
-gh pr view <pr> --json headRefOid,isDraft,mergeable,mergeStateStatus,reviewDecision,latestReviews
+gh pr view <pr> --json baseRefName,headRefOid,isDraft,mergeable,mergeStateStatus,reviewDecision,latestReviews
 ```
 
-`headRefOid` must be the reviewed head, and `isDraft` must be `false`: a draft
-is never ready, even when `mergeStateStatus` says `CLEAN`.
+`headRefOid` must be the reviewed head and `baseRefName` the `<base>` it was
+reviewed against. `isDraft` must be `false`: a draft is never ready, even when
+`mergeStateStatus` says `CLEAN`.
 
 **A human review that asks for changes blocks the merge**, whatever
 `mergeStateStatus` says. Look for `CHANGES_REQUESTED` in `reviewDecision` and
@@ -251,8 +253,8 @@ the user then asks you to merge, go to step 7.
 ## 7. Merge
 
 Merge only the head that was verified and reviewed. Right before you merge,
-read the PR's state again as in step 5: `headRefOid` is still the reviewed
-head, and nothing new blocks it.
+read the PR's state again as in step 5: the head and base are still the reviewed
+ones, and nothing new blocks it.
 
 If the base branch has a merge queue, follow
 [merge-queue.md](merge-queue.md) instead of the command below. To check:

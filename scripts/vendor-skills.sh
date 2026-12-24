@@ -18,9 +18,16 @@ if [[ $# -lt 1 ]]; then
 fi
 
 source_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-dest="$(git -C "$1" rev-parse --show-toplevel)/.agents/skills"
+agents="$(git -C "$1" rev-parse --show-toplevel)/.agents"
 shift
+dest="$agents/skills"
 manifest="$dest/.vendored"
+for path in "$agents" "$dest" "$manifest"; do
+  if [[ -L "$path" ]]; then
+    echo "$path is a symlink; vendoring would change what it points to" >&2
+    exit 1
+  fi
+done
 
 git -C "$source_root" fetch --quiet origin
 new="$(git -C "$source_root" rev-parse origin/master)"
