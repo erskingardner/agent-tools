@@ -15,13 +15,16 @@ class CloseOutTest(RepoTest):
         self.origin = self.tmp / "project-origin"
         self.pull_requests()
 
-    def pull_requests(self, merged: dict[int, str] | None = None, stacked: dict[int, str] | None = None) -> None:
-        """What GitHub knows: merged pull requests, and open ones based on the branch, by number and head."""
+    def pull_requests(self, merged: dict[int, str] | None = None, stacked: dict[int, str] | None = None,
+                      meanwhile: str = "") -> None:
+        """What GitHub knows: merged pull requests, and open ones based on the branch, by number and head.
+
+        `meanwhile` runs during each lookup, as another agent would."""
         answers = ""
         for query, prs in (("--state merged --head", merged), ("--state open --base", stacked)):
             listing = [{"number": n, "headRefOid": head, "baseRefName": "master"} for n, head in (prs or {}).items()]
             answers += f"*'{query}'*) echo '{json.dumps(listing)}' ;;\n"
-        self.fake_cli("gh", f'case "$*" in\n{answers}*) exit 1 ;;\nesac')
+        self.fake_cli("gh", f'{{ {meanwhile or ":"}; }} > /dev/null 2>&1\ncase "$*" in\n{answers}*) exit 1 ;;\nesac')
 
     def branch(self, name: str, text: str = "two\n") -> Path:
         """A pushed branch with one commit, in its own worktree."""
@@ -96,6 +99,38 @@ class CloseOutTest(RepoTest):
         self.assertIn("kept origin/feature", self.close_out("--remove", "feature"))
         self.assertEqual(self.branches(self.origin), ["feature", "master"])
         self.assertEqual(self.branches(self.repo), ["master"])
+
+    def test_a_commit_made_during_the_check_is_not_deleted(self) -> None:
+        tree = self.branch("feature")
+        self.squash_merge(tree)
+        head = self.git(tree, "rev-parse", "HEAD")
+        self.pull_requests(merged={7: head}, meanwhile=f'git -C "{tree}" commit --allow-empty -m "Made meanwhile"')
+        self.close_out("--remove", "feature", code=1)
+        self.assertEqual(self.git(self.repo, "log", "-1", "--format=%s", "feature"), "Made meanwhile")
+
+    def test_a_commit_pushed_during_the_check_is_not_deleted(self) -> None:
+        tree = self.branch("feature")
+        self.squash_merge(tree)
+        head = self.git(tree, "rev-parse", "HEAD")
+        self.git(self.repo, "clone", "-q", "-b", "feature", str(self.origin), str(self.tmp / "other"))
+        self.pull_requests(merged={7: head}, meanwhile=(
+            f'[[ "$*" != *"--state open"* ]] || {{ git -C "{self.tmp}/other" commit --allow-empty -m "Pushed meanwhile";'
+            f' git -C "{self.tmp}/other" push origin feature; git -C "{self.repo}" fetch origin; }}'))
+        self.close_out("--remove", "feature", code=1)
+        self.assertEqual(self.git(self.origin, "log", "-1", "--format=%s", "feature"), "Pushed meanwhile")
+
+    def test_an_ignored_file_in_the_main_checkout_is_not_overwritten(self) -> None:
+        self.git(self.repo, "switch", "-q", "-c", "feature")
+        self.commit(self.repo, {"app.txt": "two\n"})
+        self.squash_merge(self.repo)
+        (self.origin / "build").mkdir()
+        (self.origin / "build/local").write_text("tracked by now\n")
+        self.git(self.origin, "add", "-f", "build/local")
+        self.git(self.origin, "commit", "-q", "-m", "Track it")
+        (self.repo / "build").mkdir()
+        (self.repo / "build/local").write_text("the only copy\n")
+        self.close_out("--remove", "feature", code=1)
+        self.assertEqual((self.repo / "build/local").read_text(), "the only copy\n")
 
     def test_a_remote_branch_that_an_open_pull_request_is_based_on_stays(self) -> None:
         tree = self.branch("feature")

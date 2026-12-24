@@ -76,9 +76,10 @@ def main() -> int:
     default = run("git", "symbolic-ref", "--short", "refs/remotes/origin/HEAD").removeprefix("origin/")
     trees = worktrees()
     main_checkout = trees[0][0]
-    tips = {branch: run("git", "rev-parse", "--verify", f"refs/heads/{branch}") for branch in branches}
     kept = False
-    for branch, tip in tips.items():
+    for branch in branches:
+        # What is checked is this commit, and the steps below delete nothing newer.
+        tip = run("git", "rev-parse", "--verify", f"refs/heads/{branch}")
         tree = next((path for path, checked_out in trees if checked_out == branch), None)
         landed = where_landed(branch, tip, default)
         reasons, ignored = [], []
@@ -108,24 +109,27 @@ def main() -> int:
             continue
 
         if tree == main_checkout:
-            run("git", "switch", "--quiet", default, cwd=tree)
-            run("git", "merge", "--quiet", "--ff-only", f"origin/{default}", cwd=tree)
+            # By default git overwrites an ignored file that the other branch tracks.
+            run("git", "checkout", "--quiet", "--no-overwrite-ignore", default, "--", cwd=tree)
+            run("git", "merge", "--quiet", "--ff-only", "--no-overwrite-ignore", f"origin/{default}", cwd=tree)
         elif tree:
             # Not --force: git refuses if the worktree changed since the check above.
             run("git", "worktree", "remove", str(tree), cwd=main_checkout)
-        # -D, because git cannot tell that a squash merge contains the branch.
-        run("git", "branch", "--quiet", "-D", branch, cwd=main_checkout)
-        remote = f"refs/remotes/origin/{branch}"
-        if succeeds("git", "rev-parse", "--verify", "--quiet", remote):
-            if not contains(tip, remote):
-                print(f"  kept origin/{branch}: it has commits that yours does not")
-            elif stacked := pull_requests("open", "base", branch):
-                # GitHub closes a pull request whose base branch goes away.
-                print(f"  kept origin/{branch}: #{stacked[0]['number']} is open and based on it")
-            else:
-                # The lease keeps the branch if somebody pushed to it just now.
-                lease = f"--force-with-lease={branch}:{run('git', 'rev-parse', remote)}"
-                run("git", "push", "--quiet", lease, "origin", f":{branch}", cwd=main_checkout)
+        # Not `git branch -D`: that would also delete a commit made since the check.
+        run("git", "update-ref", "-d", f"refs/heads/{branch}", tip, cwd=main_checkout)
+        succeeds("git", "config", "--remove-section", f"branch.{branch}")
+
+        pushed = run("git", "ls-remote", "origin", f"refs/heads/{branch}").partition("\t")[0]
+        if not pushed:
+            continue
+        if not contains(tip, pushed):
+            print(f"  kept origin/{branch}: it has commits that yours does not")
+        elif stacked := pull_requests("open", "base", branch):
+            # GitHub closes a pull request whose base branch goes away.
+            print(f"  kept origin/{branch}: #{stacked[0]['number']} is open and based on it")
+        else:
+            lease = f"--force-with-lease=refs/heads/{branch}:{pushed}"
+            run("git", "push", "--quiet", lease, "origin", f":refs/heads/{branch}", cwd=main_checkout)
     return 1 if kept else 0
 
 
