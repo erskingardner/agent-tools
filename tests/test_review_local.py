@@ -1,5 +1,7 @@
 """The review-local scripts: what each seat is given, how it is run, what counts."""
 
+import json
+import signal
 from pathlib import Path
 
 from support import ROOT, RepoTest
@@ -51,6 +53,26 @@ class ReviewLocalTest(RepoTest):
         inputs = self.prepare("claude", "--round", 1)["REVIEW_DIR"] / "claude-input"
         self.assertNotIn("repo-rules.md", (inputs / "prompt.md").read_text())
 
+    def test_the_two_seats_get_different_jobs(self) -> None:
+        self.commit(self.repo, {"app.txt": "two\n"})
+        review_dir = self.prepare("codex", "claude", "--round", 1)["REVIEW_DIR"]
+        general, proof = ((review_dir / f"{seat}-input/prompt.md").read_text() for seat in ("codex", "claude"))
+        self.assertIn("Question the need first", general)
+        self.assertNotIn("take nothing on trust", general)
+        self.assertIn("take nothing on trust", proof)
+        self.assertNotIn("Question the need first", proof)
+        for prompt in (general, proof):
+            self.assertIn("The verdict follows from severity", prompt)
+            self.assertTrue(prompt.endswith("VERDICT: merge or VERDICT: changes-needed\n"))
+
+    def test_a_replacement_takes_over_the_job(self) -> None:
+        self.commit(self.repo, {"app.txt": "two\n"})
+        inputs = self.prepare("cursor", "--round", 1, "--role", "proof")["REVIEW_DIR"] / "cursor-input"
+        self.assertIn("take nothing on trust", (inputs / "prompt.md").read_text())
+        self.prepare("cursor", "--round", 1, "--role", "other", code=2)
+        self.prepare("codex", "claude", "--round", 1, "--role", "proof", code=2)
+        self.prepare("codex", "--round", 3, "--arbiter", "--notes", self.notes, "--role", "proof", code=2)
+
     def test_a_series_is_shown_commit_by_commit(self) -> None:
         self.commit(self.repo, {"app.txt": "temporary\n"}, "First")
         self.commit(self.repo, {"app.txt": "final\n"}, "Second")
@@ -100,11 +122,11 @@ class ReviewLocalTest(RepoTest):
 
     def test_a_seat_that_hangs_is_stopped_with_what_it_started(self) -> None:
         self.commit(self.repo, {"app.txt": "two\n"})
-        self.fake_cli("claude", f'sleep 60 & echo $! > "{self.tmp}/child"; echo "VERDICT: merge"; wait')
+        self.fake_cli("claude", f'trap "" TERM; sleep 60 & echo $! > "{self.tmp}/child"; echo "VERDICT: merge"; wait')
         self.env["REVIEW_SEAT_LIMIT"] = "1"
         round_ = self.prepare("claude", "--round", 1)
-        self.launch("claude", round_, code=124)
-        self.check("claude", round_, launch_code=124, code=1)
+        self.launch("claude", round_, code=-signal.SIGKILL)
+        self.check("claude", round_, launch_code=137, code=1)
         child = (self.tmp / "child").read_text().strip()
         self.run_cmd("ps", "-p", child, cwd=self.tmp, code=1)
 
@@ -121,6 +143,29 @@ class ReviewLocalTest(RepoTest):
             for verdict in (*refused, "No verdict", f"So: {accepted[0]}"):
                 (round_["OUT_DIR"] / "codex.md").write_text(f"Reasons\n\n{verdict}\n")
                 self.check("codex", round_, code=1)
+
+    def test_every_verdict_is_recorded_with_who_gave_it(self) -> None:
+        head = self.commit(self.repo, {"app.txt": "two\n"})
+        self.fake_cli("codex", 'while [[ $1 != -o ]]; do shift; done; echo "VERDICT: changes-needed" > "$2"')
+        self.fake_cli("claude", 'echo "No verdict"')
+        round_ = self.prepare("codex", "claude", "--round", 2, "--notes", self.notes)
+        for seat, code in (("codex", 0), ("claude", 1)):
+            self.launch(seat, round_)
+            self.check(seat, round_, code=code)
+        records = (self.tmp / "state/agent-tools/reviews.jsonl").read_text().splitlines()
+        self.assertEqual(len(records), 1, "a failed seat gave no verdict")
+        record = json.loads(records[0])
+        self.assertRegex(record.pop("time"), r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+        self.assertEqual(record, {"repo": "project-origin", "head": head, "round": 2, "seat": "codex",
+                                  "model": "gpt-6.3-astra", "role": "general", "verdict": "changes-needed"})
+
+    def test_a_record_that_cannot_be_written_does_not_fail_the_seat(self) -> None:
+        self.commit(self.repo, {"app.txt": "two\n"})
+        self.fake_cli("claude", 'echo "VERDICT: merge"')
+        self.env["XDG_STATE_HOME"] = "/dev/null"
+        round_ = self.prepare("claude", "--round", 1)
+        self.launch("claude", round_)
+        self.assertEqual(self.check("claude", round_), "OK claude: VERDICT: merge\n")
 
     def test_a_seat_that_wrote_into_its_checkout_fails(self) -> None:
         self.commit(self.repo, {"app.txt": "two\n", ".gitignore": "build/\n"})

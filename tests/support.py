@@ -26,6 +26,7 @@ class RepoTest(unittest.TestCase):
             "GIT_COMMITTER_NAME": "Test",
             "GIT_COMMITTER_EMAIL": "test@example.com",
             "TMPDIR": str(self.tmp),
+            "XDG_STATE_HOME": str(self.tmp / "state"),
             "PATH": f"{self.tmp / 'bin'}{os.pathsep}{os.environ['PATH']}",
         }
 
