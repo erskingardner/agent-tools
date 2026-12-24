@@ -1,9 +1,6 @@
 # Per-Repo PR Triage Policy Template
 
-Use this template in either of two ways:
-
-1. **Lightweight policy file (recommended for most repos):** Save the section below as `.github/pr-triage.md` (or add a `## PR Triage` section to `AGENTS.md`). The shared global `pr-triage` skill reads it automatically on every run—no duplicated skill logic to keep in sync.
-2. **Full repo-local skill override:** Copy the entire `skills/pr-triage/` directory into `<repo>/.agents/skills/pr-triage/` (or `.claude/skills/pr-triage/`) and edit the `## Repo-specific rules` section of `SKILL.md`.
+Save the section below as `.agents/pr-triage.md` in the repository, and edit it. The `pr-triage` skill reads it from the default branch on every run.
 
 ---
 

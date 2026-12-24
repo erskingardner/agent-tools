@@ -74,7 +74,7 @@ query($owner: String!, $repo: String!) {
     claudeSkill: object(expression: "HEAD:.claude/skills/pr-triage/SKILL.md") {
       ... on Blob { oid }
     }
-    policyFile: object(expression: "HEAD:.github/pr-triage.md") {
+    policyFile: object(expression: "HEAD:.agents/pr-triage.md") {
       ... on Blob { oid }
     }
     agentsMd: object(expression: "HEAD:AGENTS.md") {

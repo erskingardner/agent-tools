@@ -4,3 +4,8 @@ sync-skills:
 
 # Alias
 sync: sync-skills
+
+# Lint the scripts and run the tests
+test:
+    shellcheck scripts/vendor-skills.sh skills/*/scripts/*.sh
+    python3 -m unittest discover -s tests

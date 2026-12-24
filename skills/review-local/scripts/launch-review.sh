@@ -50,12 +50,19 @@ for path in "$checkout" "$input/prompt.md" "$out_dir"; do
   fi
 done
 
+# A Staff Arbiter round (prepare-round.sh --arbiter) runs at higher effort.
+effort=medium
+if [[ "$(cat "$review_dir/.mode" 2>/dev/null || true)" == arbiter ]]; then
+  effort=high
+  [[ "$seat" != claude ]] || effort=max
+fi
+
 rc=0
 case "$seat" in
   codex)
     model=gpt-6.3-astra
     # --ignore-user-config also drops model_reasoning_effort, leaving effort none.
-    codex exec --ignore-user-config -c model_reasoning_effort='"medium"' -s read-only -m "$model" \
+    codex exec --ignore-user-config -c model_reasoning_effort="\"$effort\"" -s read-only -m "$model" \
       -C "$checkout" -o "$out_dir/codex.md" - \
       < "$input/prompt.md" > "$out_dir/codex.log" 2>&1 || rc=$?
     ;;
@@ -65,7 +72,7 @@ case "$seat" in
     # Use -p (print and exit), never --bg, which leaves a session running.
     model=claude-opus-5-6
     (cd "$checkout" && claude -p --restricted --tools Read Grep Glob --strict-mcp-config \
-      --add-dir "$input" --model "$model" --effort medium \
+      --add-dir "$input" --model "$model" --effort "$effort" \
       < "$input/prompt.md") > "$out_dir/claude.md" 2> "$out_dir/claude.log" || rc=$?
     ;;
 
@@ -90,7 +97,7 @@ case "$seat" in
   }
 }
 EOF
-    (cd "$checkout" && agy -p "$(cat "$input/prompt.md")" --model "$model" --effort medium \
+    (cd "$checkout" && agy -p "$(cat "$input/prompt.md")" --model "$model" --effort "$effort" \
       --disable-slash-commands --sandbox --settings "$settings_file" --add-dir "$input" \
       --output-format text) < /dev/null > "$out_dir/antigravity.md" 2> "$out_dir/antigravity.log" || rc=$?
     ;;

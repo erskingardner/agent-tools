@@ -10,7 +10,9 @@ description: >-
 user-invocable: true
 ---
 
-If the target repository has its own `.agents/skills/pr-triage/` or `.claude/skills/pr-triage/` (locally, or on its remote default branch), stop and follow that copy instead. It is the repo's specific version of this skill. If the file you are reading is already that copy, carry on.
+Source: https://github.com/erskingardner/agent-tools/tree/master/skills/pr-triage
+
+If the target repository has `.agents/pr-triage.md` on its default branch, read it before you start: it holds the repository's own rules for this skill, and it wins where the two differ. If the repository has its own `pr-triage` skill in `.agents/skills/` or `.claude/skills/` without the Source line above, stop and follow that one instead.
 
 # Triage Open Pull Requests
 
@@ -18,9 +20,9 @@ Triage all open PRs on a single GitHub repository in one pass: scan breadth-firs
 
 ## Repo-specific rules
 
-> **Customizing per repository:** You can either (a) copy this skill into `<repo>/.agents/skills/pr-triage/` and edit this section directly, or (b) drop a lightweight policy file at `<repo>/.github/pr-triage.md` (or a `## PR Triage` section in `AGENTS.md`) using [repo-policy-template.md](repo-policy-template.md).
+A repository's own policy goes in `.agents/pr-triage.md`; start it from [repo-policy-template.md](repo-policy-template.md).
 
-When running the shared skill, check the target repository's default branch via GitHub API for `.github/pr-triage.md`, `AGENTS.md` / `CLAUDE.md` (triage/review sections), and `CONTRIBUTING.md`, and apply any repo overrides on top of these defaults:
+Check the target repository's default branch via GitHub API for `.agents/pr-triage.md`, `AGENTS.md` / `CLAUDE.md` (triage/review sections), and `CONTRIBUTING.md`, and apply any repo overrides on top of these defaults:
 
 - **Never-auto-merge (always Camp 2 — require maintainer decision):**
   - Any PR touching `.github/workflows/`, `.github/actions/`, authentication, cryptography, protocol/spec definitions, database migrations, or public API/schema contracts.
@@ -47,8 +49,8 @@ When running the shared skill, check the target repository's default branch via 
    ```
 
 2. Check `repository.repoLocalFiles` in the JSON output:
-   - If `agentsSkillOverride` or `claudeSkillOverride` is `true` (and you are not already following that repo's copy), fetch that `SKILL.md` from `HEAD` via `gh api` and follow it instead.
-   - If `policyFile` (`.github/pr-triage.md`) is `true`, fetch and read it via `gh api repos/<owner>/<repo>/contents/.github/pr-triage.md -q .content | base64 -d`. Also inspect `AGENTS.md` / `CLAUDE.md` / `CONTRIBUTING.md` if present for triage or contribution rules.
+   - If `agentsSkillOverride` or `claudeSkillOverride` is `true`, fetch that `SKILL.md` from `HEAD` via `gh api`. If it has no Source line like this file's, follow it instead.
+   - If `policyFile` (`.agents/pr-triage.md`) is `true`, fetch and read it via `gh api repos/<owner>/<repo>/contents/.agents/pr-triage.md -q .content | base64 -d`. Also inspect `AGENTS.md` / `CLAUDE.md` / `CONTRIBUTING.md` if present for triage or contribution rules.
 
 3. Classify every open PR into one bucket:
 
@@ -104,7 +106,7 @@ For each external fork PR awaiting workflow approval:
   - **High-risk** (major bump, crypto/protocol/security dependency, or breaking changelog): review risks/breaking changes, leave a comment/review, and escalate to **Needs Your Decision** (never auto-merge).
 - **Automated release-candidate (RC) / version bump PRs** (e.g., mobile app RC updates):
   - Verify CI is green, version/tag progression makes sense, and the diff only contains expected RC/version/lockfile/changelog changes with no stray code drift.
-  - Follow any repo-specific RC rules in `.github/pr-triage.md` / `AGENTS.md`. If green, clean, and repo policy permits merging, review and add to **Merge Candidates**; otherwise escalate to **Needs Your Decision**.
+  - Follow any repo-specific RC rules in `.agents/pr-triage.md` / `AGENTS.md`. If green, clean, and repo policy permits merging, review and add to **Merge Candidates**; otherwise escalate to **Needs Your Decision**.
 
 ### 2.3 Team PRs (org members & collaborators)
 
