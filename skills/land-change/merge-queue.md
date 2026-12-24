@@ -16,8 +16,9 @@ gh api graphql \
 An enqueue refused with `Required status check "<name>" is expected` means CI
 has not finished on the head yet. Wait and enqueue again.
 
-Then own the queue run until the PR merges. Use your host's PR watching if it
-has it; otherwise check every few minutes:
+Then own the queue run until the PR merges. If your host watches pull requests,
+let it wake you (step 5). No command waits for a queue, so without a watch stay
+in your turn and check every few minutes:
 
 ```sh
 gh api graphql -F owner='{owner}' -F repo='{repo}' -F n=<pr> -f query='

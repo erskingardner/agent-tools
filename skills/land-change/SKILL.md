@@ -131,8 +131,8 @@ Keep a list of the commands you ran; the PR names them.
 Get two independent reviews of the whole local diff from the model families
 that are not yours, using the `review-local` skill, which names the seats. Its
 context file holds the issue or the user's request, and the two designs from
-step 1 with why you chose one. If `<base>` is not the default branch, give
-every round `--base origin/<base>`. You are the author: you do not review your
+step 1 with why you chose one. Give every round `--base origin/<base>`, so that
+it reviews what the PR will merge. You are the author: you do not review your
 own change, and you do not decide alone that it is good enough.
 
 - Reviewers are read-only. They report findings; you make every change.
@@ -205,21 +205,41 @@ Then act on `mergeStateStatus`:
 | `UNSTABLE` | A non-required check failed | Classify it with the table below; ready once it is not yours |
 | `BEHIND` | The base moved and the branch must be up to date | Rebase on `origin/<base>`, redo step 2, and step 3 unless the rebase was clean; push, check again. After the third `BEHIND` in a row, stop and report |
 | `DIRTY` | Conflicts | Rebase and resolve, redo steps 2 and 3, push, check again |
-| `BLOCKED` | Required checks pending or failing, a required human review, or another branch rule | Wait for checks (below). If only a human approval is missing (`reviewDecision: REVIEW_REQUIRED`), it is ready: step 6. If checks are green and no review blocks, look for unresolved review threads, unsigned commits and pending rule checks, and report the exact blocker |
+| `BLOCKED` | Required checks pending or failing, a required human review, or another branch rule | Wait for the checks (below). If only a human approval is missing (`reviewDecision: REVIEW_REQUIRED`), it is ready: step 6. If checks are green and no review blocks, look for unresolved review threads, unsigned commits and pending rule checks, and report the exact blocker |
 | `DRAFT` | A draft | Finish the steps above, `gh pr ready <pr>`, check again |
 | `UNKNOWN` | GitHub is still computing | Check again shortly |
 
-To wait for checks, use your host's PR watching if it has it, instead of a
-polling loop. Otherwise `gh pr checks <pr> --required --watch`. Some repos
-gate on one aggregate check that only appears once the other jobs finish;
-then `--required` reports "no required checks reported" straight away. In
-that case, wait for the head's workflow run (`gh run list --commit <sha>`,
-then `gh run watch <id>`) and read `gh pr checks <pr> --required` after it.
+### Wait so that something wakes you
 
-When a check fails, read `gh run view <id> --log-failed`. The failed job is
-the cause; jobs shown as cancelled were stopped by it. Reproduce the failing
-test by name after `git fetch origin <base>`, so every comparison uses the
-current base, then decide which case it is:
+Do not end a turn on a wait that nothing will wake you from: the PR then sits
+there until the user asks about it. Take the first of these that you have:
+
+1. **A host that watches pull requests.** Turn the watch on, say in one line
+   what you are waiting for, and end your turn. In T3 Code that is
+   `watch_pull_request`, with `until: "merged"` if you will merge and
+   `until: "checks"` if you stop at a ready PR. It wakes you on failed or
+   passed checks, reviews, comments and conflicts. Each time, read the state
+   again, act on it, and end the turn; the watch stays on. Turn it off before
+   you hand the PR back.
+2. **A host that wakes you when a background command exits.** Run `gh pr
+   checks <pr> --required --watch` as one, and end your turn.
+3. **Neither.** Run that command in the foreground and stay in your turn until
+   it exits.
+
+Never end a turn on a `sleep` loop or a timer of your own: it ends with the
+turn that started it.
+
+If `--required` says "no required checks reported", the repo gates on one check
+that appears only after the others finish. Wait for the head's workflow run
+instead (`gh run list --commit <sha>`, then `gh run watch <id>`), and read
+`gh pr checks <pr> --required` after it.
+
+### When a check fails
+
+Read `gh run view <id> --log-failed`. The failed job is the cause; jobs shown
+as cancelled were stopped by it. Reproduce the failing test by name after `git
+fetch origin <base>`, so every comparison uses the current base, then decide
+which case it is:
 
 | Case | How you know | What to do |
 | --- | --- | --- |
