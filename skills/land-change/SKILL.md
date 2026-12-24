@@ -229,10 +229,10 @@ there until the user asks about it. Take the first of these that you have:
 Never end a turn on a `sleep` loop or a timer of your own: it ends with the
 turn that started it.
 
-If `--required` says "no required checks reported", the repo gates on one check
-that appears only after the others finish. Wait for the head's workflow run
-instead (`gh run list --commit <sha>`, then `gh run watch <id>`), and read
-`gh pr checks <pr> --required` after it.
+`--required` says "no required checks reported" when the repo requires none, and
+also when it gates on one check that appears only after the others finish.
+Either way, wait for the workflow runs the head has (`gh run list --commit
+<sha>`, then `gh run watch <id>`), and read `gh pr checks <pr>` after them.
 
 ### When a check fails
 

@@ -98,6 +98,16 @@ class ReviewLocalTest(RepoTest):
         self.launch("claude", round_, code=7)
         self.check("claude", round_, launch_code=7, code=1)
 
+    def test_a_seat_that_hangs_is_stopped_with_what_it_started(self) -> None:
+        self.commit(self.repo, {"app.txt": "two\n"})
+        self.fake_cli("claude", f'sleep 60 & echo $! > "{self.tmp}/child"; echo "VERDICT: merge"; wait')
+        self.env["REVIEW_SEAT_LIMIT"] = "1"
+        round_ = self.prepare("claude", "--round", 1)
+        self.launch("claude", round_, code=124)
+        self.check("claude", round_, launch_code=124, code=1)
+        child = (self.tmp / "child").read_text().strip()
+        self.run_cmd("ps", "-p", child, cwd=self.tmp, code=1)
+
     def test_only_the_verdicts_of_the_kind_of_round_count(self) -> None:
         self.commit(self.repo, {"app.txt": "two\n"})
         review = self.prepare("codex", "--round", 1)

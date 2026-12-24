@@ -165,8 +165,8 @@ would wake you, stay in the turn until it exits.
 
 A quiet log while a seat runs is normal: these CLIs buffer until they exit.
 If a log already shows a fatal error (bad model id, auth, usage limit), kill
-that seat and count it as failed. Kill and fail any seat still running 30
-minutes after launch. Thirty minutes is a ceiling, not a wait.
+that seat and count it as failed. The script itself stops a seat that is still
+running after 30 minutes, and its exit code 124 fails the seat.
 
 ## Collect
 

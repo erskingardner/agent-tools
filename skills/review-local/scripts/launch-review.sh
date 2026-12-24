@@ -2,7 +2,7 @@
 # Run one read-only reviewer seat against a round made by prepare-round.sh.
 # The review goes to <out-dir>/<seat>.md, its first line stamped with the seat
 # and model, and the CLI's noise to <out-dir>/<seat>.log. Exits with the
-# reviewer's exit code.
+# reviewer's exit code, or 124 when it had to stop a seat that hung.
 #
 # usage: launch-review.sh <seat> <review-dir> <out-dir>
 #
@@ -35,6 +35,14 @@ set -euo pipefail
 if [[ $# -ne 3 ]]; then
   echo "usage: launch-review.sh <seat> <review-dir> <out-dir>" >&2
   exit 2
+fi
+
+# A seat that hangs would never wake whoever waits for its exit, so the whole
+# run gets 30 minutes. timeout (Linux, current macOS, coreutils) also ends what
+# the CLI started.
+if [[ -z "${REVIEW_SEAT_LIMITED:-}" ]]; then
+  export REVIEW_SEAT_LIMITED=1
+  exec timeout -k 10 "${REVIEW_SEAT_LIMIT:-1800}" bash "$0" "$@" < /dev/null
 fi
 
 seat=$1
