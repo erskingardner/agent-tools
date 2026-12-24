@@ -100,6 +100,28 @@ class CloseOutTest(RepoTest):
         self.assertEqual(self.branches(self.origin), ["feature", "master"])
         self.assertEqual(self.branches(self.repo), ["master"])
 
+    def test_a_local_branch_named_like_the_remote_one_proves_nothing(self) -> None:
+        tree = self.branch("feature")
+        self.git(self.repo, "branch", "origin/master", "feature")
+        self.assertIn("is not on master or in a merged", self.close_out("--remove", "feature", code=1))
+        self.assertTrue(tree.exists())
+
+    def test_a_worktree_with_another_one_inside_is_kept(self) -> None:
+        tree = self.branch("feature")
+        self.squash_merge(tree)
+        self.git(self.repo, "worktree", "add", "-q", "-b", "nested", str(tree / "build/nested"))
+        self.assertIn("another worktree is inside", self.close_out("--remove", "feature", code=1))
+        self.assertTrue((tree / "build/nested/app.txt").exists())
+
+    def test_a_branch_checked_out_during_the_check_is_not_deleted(self) -> None:
+        tree = self.branch("feature")
+        self.squash_merge(tree)
+        head = self.git(tree, "rev-parse", "HEAD")
+        self.git(self.repo, "worktree", "remove", str(tree))
+        self.pull_requests(merged={7: head}, meanwhile=f'git -C "{self.repo}" worktree add "{tree}" feature')
+        self.close_out("--remove", "feature", code=1)
+        self.assertEqual(self.git(tree, "rev-parse", "HEAD"), head)
+
     def test_a_commit_made_during_the_check_is_not_deleted(self) -> None:
         tree = self.branch("feature")
         self.squash_merge(tree)

@@ -53,7 +53,7 @@ def pull_requests(state: str, side: str, branch: str) -> list[dict]:
 
 def where_landed(branch: str, tip: str, default: str) -> str | None:
     """Where the branch's last commit landed, or None if it did not."""
-    if contains(f"origin/{default}", tip):
+    if contains(f"refs/remotes/origin/{default}", tip):
         return f"on {default}"
     for pr in pull_requests("merged", "head", branch):
         # A squash merge leaves no trace of the branch's commits, so compare with the
@@ -73,12 +73,11 @@ def main() -> int:
         return 2
 
     run("git", "fetch", "--quiet", "--prune", "origin")
-    default = run("git", "symbolic-ref", "--short", "refs/remotes/origin/HEAD").removeprefix("origin/")
+    default = run("git", "symbolic-ref", "refs/remotes/origin/HEAD").removeprefix("refs/remotes/origin/")
     trees = worktrees()
     main_checkout = trees[0][0]
     kept = False
     for branch in branches:
-        # What is checked is this commit, and the steps below delete nothing newer.
         tip = run("git", "rev-parse", "--verify", f"refs/heads/{branch}")
         tree = next((path for path, checked_out in trees if checked_out == branch), None)
         landed = where_landed(branch, tip, default)
@@ -97,6 +96,9 @@ def main() -> int:
                 reasons.append(f"{tree} has uncommitted or untracked files: {', '.join(changed)}")
             if tree != main_checkout and Path.cwd().resolve().is_relative_to(tree.resolve()):
                 reasons.append(f"you are inside its worktree; run this from {main_checkout}")
+            for other, _ in trees:
+                if tree not in (main_checkout, other) and other.is_relative_to(tree):
+                    reasons.append(f"another worktree is inside its worktree: {other}")
 
         if reasons:
             kept = True
@@ -111,13 +113,15 @@ def main() -> int:
         if tree == main_checkout:
             # By default git overwrites an ignored file that the other branch tracks.
             run("git", "checkout", "--quiet", "--no-overwrite-ignore", default, "--", cwd=tree)
-            run("git", "merge", "--quiet", "--ff-only", "--no-overwrite-ignore", f"origin/{default}", cwd=tree)
+            run("git", "merge", "--quiet", "--ff-only", "--no-overwrite-ignore",
+                f"refs/remotes/origin/{default}", cwd=tree)
         elif tree:
             # Not --force: git refuses if the worktree changed since the check above.
             run("git", "worktree", "remove", str(tree), cwd=main_checkout)
-        # Not `git branch -D`: that would also delete a commit made since the check.
-        run("git", "update-ref", "-d", f"refs/heads/{branch}", tip, cwd=main_checkout)
-        succeeds("git", "config", "--remove-section", f"branch.{branch}")
+        if run("git", "rev-parse", f"refs/heads/{branch}") != tip:
+            raise RuntimeError(f"kept {branch}: somebody added a commit during the check")
+        # -D, because git cannot tell that a squash merge contains the branch.
+        run("git", "branch", "--quiet", "-D", branch, cwd=main_checkout)
 
         pushed = run("git", "ls-remote", "origin", f"refs/heads/{branch}").partition("\t")[0]
         if not pushed:
