@@ -26,8 +26,8 @@ query($open: String!, $review: String!, $merged: String!, $first: Int!) {%s
     title url isDraft baseRefName mergeable mergeStateStatus reviewDecision
     autoMergeRequest { enabledAt } mergeQueueEntry { position }
     repository { viewerPermission }
-    latestOpinionatedReviews(first: 20) { nodes { state submittedAt author { login } commit { oid } } }
-    commits(last: 1) { nodes { commit { oid committedDate statusCheckRollup { contexts(first: 100) { totalCount nodes {
+    latestOpinionatedReviews(first: 20) { nodes { state submittedAt author { login } } }
+    commits(last: 1) { nodes { commit { committedDate statusCheckRollup { contexts(first: 100) { totalCount nodes {
       ... on CheckRun { name status conclusion startedAt completedAt
         checkSuite { workflowRun { workflow { name } } } }
       ... on StatusContext { context state createdAt }
@@ -115,7 +115,11 @@ def approvals(repo: dict, now: datetime) -> tuple[list[str], str]:
     runs = f"repos/{name}/actions/runs"
     found = []
     try:
-        for run in entries(f"{runs}?per_page=100&status=waiting", "workflow_runs"):
+        waiting = entries(f"{runs}?per_page=100&status=waiting", "workflow_runs")
+    except CannotTell as error:  # 404: no workflows here
+        return found, "" if "HTTP 404" in str(error) else f"no approvals from {name}: {error}"
+    try:
+        for run in waiting:
             gates = entries(f"{runs}/{run['id']}/pending_deployments")
             mine = [gate["environment"]["name"] for gate in gates if gate["current_user_can_approve"]]
             if mine:
@@ -131,7 +135,7 @@ def approvals(repo: dict, now: datetime) -> tuple[list[str], str]:
                     f"      {', '.join('#%s' % pr['number'] for pr in forks)}, for up to {longest}"
                 )
     except CannotTell as error:
-        return found, "" if "HTTP 404" in str(error) else f"no approvals from {name}: {error}"
+        return found, f"not all approvals from {name}: {error}"
     return found, ""
 
 
@@ -189,8 +193,8 @@ def look(pr: dict, now: datetime) -> tuple[str, str]:
         if review["state"] == "CHANGES_REQUESTED":
             who = (review["author"] or {}).get("login", "a deleted account")
             text = f"{who} asked for changes {ago(review['submittedAt'], now)} ago"
-            answered = (review["commit"] or {}).get("oid") != commit["oid"]
-            said.append((PERSON, f"{text}, and has not looked at the last commit yet") if answered else (REPAIR, text))
+            earlier = review["submittedAt"] < commit["committedDate"]
+            said.append((PERSON, f"{text}, before the last commit") if earlier else (REPAIR, text))
     if pr["reviewDecision"] == "REVIEW_REQUIRED":
         said.append((PERSON, "needs an approving review"))
     if gates := those(APPROVAL):

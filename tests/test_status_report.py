@@ -1,5 +1,7 @@
 """what_waits.py: everything that waits is in the right group, with the reason, and nothing is missing in silence."""
 
+from __future__ import annotations
+
 import json
 from datetime import datetime, timedelta, timezone
 
@@ -26,14 +28,14 @@ def status(name: str, state: str, minutes: int = 30) -> dict:
     return {"context": name, "state": state, "createdAt": past(minutes)}
 
 
-def review(state: str, minutes: int = 50, commit: str = "last") -> dict:
-    return {"state": state, "submittedAt": past(minutes), "author": {"login": "reviewer"}, "commit": {"oid": commit}}
+def review(state: str, minutes: int = 50) -> dict:
+    return {"state": state, "submittedAt": past(minutes), "author": {"login": "reviewer"}}
 
 
 def pull(*checks: dict, number: int = 7, permission: str = "ADMIN", reviews: tuple = (), total: int = 0, **changes: object) -> dict:
     """An open pull request with nothing in the way, except for `changes`."""
     contexts = {"totalCount": total or len(checks), "nodes": checks}
-    commit = {"oid": "last", "committedDate": past(1200), "statusCheckRollup": {"contexts": contexts} if checks else None}
+    commit = {"committedDate": past(1200), "statusCheckRollup": {"contexts": contexts} if checks else None}
     return {
         "title": "Change", "url": f"https://github.com/o/r/pull/{number}", "isDraft": False, "baseRefName": "master",
         "mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN", "reviewDecision": None, "autoMergeRequest": None,
@@ -120,8 +122,8 @@ class WhatWaitsTest(RepoTest):
             ("failed on its way", pull(red, **moving), "Needs a repair", "failed: Tests; auto-merge is on"),
             ("review", pull(green, reviews=(review("CHANGES_REQUESTED"),)), "Needs a repair", "reviewer asked for changes 50 min ago; last"),
             (
-                "review of an old commit", pull(green, reviews=(review("CHANGES_REQUESTED", commit="old"),)),
-                "Needs a person", "reviewer asked for changes 50 min ago, and has not looked at the last commit yet",
+                "review before the last commit", pull(green, reviews=(review("CHANGES_REQUESTED", 60 * 30),)),
+                "Needs a person", "reviewer asked for changes 30 h ago, before the last commit; last",
             ),
             ("no review yet", pull(green, reviewDecision="REVIEW_REQUIRED"), "Needs a person", "needs an approving review"),
             ("approval", pull(check("Deploy", "WAITING")), "Needs a person", "approval needed for 30 min: Deploy"),
@@ -150,6 +152,10 @@ class WhatWaitsTest(RepoTest):
             (
                 "not ours, but our turn", pull(green, permission="READ", reviews=(review("CHANGES_REQUESTED"),)),
                 "Needs a repair", "reviewer asked for changes",
+            ),
+            (
+                "not ours, their turn", pull(green, permission="READ", reviews=(review("CHANGES_REQUESTED", 60 * 30),)),
+                "Up to the maintainers", "reviewer asked for changes 30 h ago, before the last commit",
             ),
         ]:
             with self.subTest(case):
@@ -211,8 +217,15 @@ class WhatWaitsTest(RepoTest):
         self.assertIn("Not complete: no approvals from o/a: HTTP 502", self.said)
         self.show(b="{", code=1)
         self.assertIn("Not complete: no approvals from o/b: Asking GitHub failed", self.said)
+
+    def test_an_error_after_the_first_request_about_approvals_is_told_and_loses_nothing(self) -> None:
         waiting = [{"id": 5, "name": "Release", "html_url": "https://example.com/5", "updated_at": past(5)}]
-        self.assertIn("signing, for 5 min", self.show(a=waiting, gates=[gate("signing")], held="HTTP 502: Bad Gateway", code=1))
+        for error in ("HTTP 404: Not Found", "HTTP 502: Bad Gateway"):
+            with self.subTest(error):
+                self.assertNotIn("nothing waits", self.show(a=waiting, gates=error, code=1))
+                self.assertIn(f"Not complete: not all approvals from o/a: {error}", self.said)
+                self.assertIn("signing, for 5 min", self.show(a=waiting, gates=[gate("signing")], held=error, code=1))
+                self.assertIn(f"Not complete: not all approvals from o/a: {error}", self.said)
 
     def test_it_only_asks_for_the_repositories_that_it_was_given(self) -> None:
         self.show()
