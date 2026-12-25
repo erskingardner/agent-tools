@@ -108,7 +108,9 @@ then hand over (step 6). The next session then starts from them.
 ## 4. Repair
 
 Work on the pull request's own branch, in your own worktree and with the full
-history (never a shallow fetch).
+history (never a shallow fetch). If git says that another worktree already uses
+that branch, leave that worktree alone. Start a branch of your own from
+`origin/<bump branch>` and push it with `git push origin HEAD:<bump branch>`.
 
 - Never edit the pin or the generated bindings by hand. The repository's sync
   command writes both. Use it also to move the branch to a newer candidate.
@@ -159,7 +161,7 @@ In every other case it waits for a person. Say on the pull request, in a few
 lines, what changed for the app, what you repaired, and the one question that
 is left. "Ready. Shall I merge it?" is one too.
 
-GitHub deletes the merged branch by itself. With `--delete-branch`, `gh` would
+GitHub deletes the remote branch by itself. With `--delete-branch`, `gh` would
 also remove the worktree of an earlier session that still has the bump branch
 checked out, and with it a repair that was never pushed.
 
