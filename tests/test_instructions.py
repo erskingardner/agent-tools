@@ -81,13 +81,25 @@ class SyncInstructionsTest(RepoTest):
             "two blocks": whole + whole,
             "wrong order": f"{end}\n{start}\n",
             "a second end": f"{end}\n{whole}",
+            "a comment behind the start": whole.replace(start, f"{start} <!-- Mine -->"),
+            "a comment behind the end": whole.replace(end, f"{end} <!-- Mine -->"),
         }
         for case, damaged in cases.items():
             with self.subTest(case):
                 self.claude.write_text(damaged)
                 self.assertIn("marker lines are damaged", self.sync(code=1))
-                self.assertEqual(self.claude.read_text(), damaged)
+                self.assertEqual(self.claude.read_bytes(), damaged.encode())
                 self.assertIn("- New", (self.home / FILES["codex"]).read_text())
+
+    def test_white_space_behind_a_marker_does_no_harm(self) -> None:
+        self.sync()
+        self.claude.write_bytes(self.claude.read_bytes().replace(b" -->\n", b" --> \t\r\n") + b"Mine\r\n")
+        self.add_private("all.md", "- New\n")
+        self.sync()
+        text = self.claude.read_bytes()
+        self.assertEqual(text.count(b"Never wait for"), 1)
+        self.assertTrue(text.endswith(b"- New\n<!-- agent-tools: end --> \t\r\nMine\r\n"))
+        self.assertEqual(self.sync().count("(ok)"), len(FILES))
 
     def test_a_marker_in_the_users_own_text_is_text(self) -> None:
         mine = "It begins with <!-- agent-tools: start -->\nMine\n<!-- agent-tools: end --> closes it.\n"

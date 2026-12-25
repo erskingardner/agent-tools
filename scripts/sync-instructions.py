@@ -29,14 +29,15 @@ TARGETS = {
     "pi": HOME / ".pi" / "agent" / "AGENTS.md",
     "antigravity": HOME / ".gemini" / "AGENTS.md",
 }
-MARKER = re.compile(r"^<!-- agent-tools: (start|end)\b.*-->(?=\s*$)", re.MULTILINE)
+MARKER = re.compile(r"^<!-- agent-tools: (start|end) -->(?=[ \t]*\r?$)", re.MULTILINE)
 
 
 def block() -> str:
     sources = [REPO / "instructions.md", *sorted(PRIVATE.glob("*.md"))]
     texts = [source.read_text(encoding="utf-8").strip() for source in sources]
     text = "\n\n".join(text for text in texts if text).replace("<agent-tools>", str(REPO))
-    return (f"<!-- agent-tools: start. {Path(__file__).name} replaces this block, so do not edit it here. -->\n"
+    return ("<!-- agent-tools: start -->\n"
+            f"<!-- {Path(__file__).name} replaces this block, so do not edit it here. -->\n"
             f"{text}\n<!-- agent-tools: end -->")
 
 
