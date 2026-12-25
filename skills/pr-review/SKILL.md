@@ -1,9 +1,10 @@
 ---
 name: pr-review
 description: >-
-  Review someone else's GitHub pull request and post the findings on the PR.
-  Use when the user asks to review a PR, review a pull request, or post a
-  review on GitHub. PR-only: for your own local changes, use review-local.
+  Review someone else's GitHub pull request and post the findings on the PR,
+  or give them in the chat first if the user asks for that. Use when the user
+  asks to review a PR, review a pull request, post a review on GitHub, or what
+  you think of a PR. PR-only: for your own local changes, use review-local.
 context: fork
 user-invocable: true
 ---
@@ -90,6 +91,11 @@ Other standards:
 - No false positives — every comment must be actionable and worth the author's time
 
 ## Deliver to the PR (not local files)
+
+**If the user wants to hear it first** ("what do you think of it?", "tell me
+here", "do not post it yet"), give them the whole review in the chat instead,
+and offer to post it. Post it when they say so, after checking the head SHA
+again.
 
 **Do not** create review markdown under `reviews/` or anywhere in the workspace.
 

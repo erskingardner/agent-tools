@@ -11,10 +11,10 @@ This repository's rules for the `pr-triage` skill (https://github.com/erskingard
 
 ## Decided before
 
-What we do not want, or want in one certain way. A pull request against one of these gets a friendly answer with the reason and the link instead of a code review. If it brings a reason that the decision did not consider, the maintainers look at it again.
+What we do not want, or want in one certain way, and why. A rule covers what it names and no more. If you know a reason that the decision did not consider, say so on the pull request or on an issue.
 
 - **<The rule in a few words.>** <Why, and what to do instead.> (<#123>)
-- **No search that loads old messages in the client.** It is slow on large chats. Search belongs into the library's index. (#123)
+- **No search across all chats that loads old messages in the client.** It is slow on large chats, so it waits for the library's index. Search inside one chat does not have to wait. (#123)
 
 ## Needs a maintainer's decision
 
