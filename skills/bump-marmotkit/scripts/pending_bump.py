@@ -1,0 +1,346 @@
+#!/usr/bin/env python3
+"""Say whether a repository's MarmotKit bump needs an agent now.
+
+usage: pending_bump.py [--gate | --done VERSION] [OWNER/REPO]
+
+Compares MDK's newest release candidate with the one the repository pins, and
+looks at the pull request that moves the pin. Without OWNER/REPO it takes the
+repository it runs in. Exits 0 if there is something for an agent to do, 1 if
+there is not, and 2 if it could not find out.
+
+--gate   For a scheduler that starts an agent when this exits 0. It says yes once
+         for each candidate, and again if the agent it started has not said --done
+         after 12 hours. When the repository's own bump workflow has not looked at
+         a new candidate yet, it starts that workflow. When it has not been able
+         to ask GitHub for a day, it says yes once, so that an agent finds out why.
+--done   Nothing is left for an agent to do for this candidate, merged or not.
+
+Works with Python 3.9, which is what a scheduler finds on a Mac.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+from datetime import datetime
+from pathlib import Path
+from typing import NamedTuple
+
+HOUR = 3600
+AGENT_HAS = 12 * HOUR  # before the schedule starts another one
+CHECKS_STALL = 3 * HOUR  # without a check that starts or ends
+MERGE_TAKES = HOUR / 4  # after the last check, where the workflow merges too
+BLIND = 24 * HOUR  # before an agent has to find out why
+
+
+class Repo(NamedTuple):
+    pin: str  # the file that names the pinned MDK commit
+    workflow: str  # what proposes a newer one
+    branches: str  # how the names of its branches start
+    merges_itself: bool = False  # once every check passes
+
+
+REPOS = {
+    "marmot-protocol/whitenoise-ios": Repo(
+        "Packages/MarmotKit/MARMOT_VERSION", "marmotkit-rc-bump.yml", "automation/marmotkit-rc"
+    ),
+    "marmot-protocol/whitenoise-mac": Repo(
+        "Vendored/MarmotKit/MARMOT_VERSION", "marmotkit-rc-bump.yml", "automation/marmotkit-rc"
+    ),
+    "marmot-protocol/whitenoise-android": Repo(
+        "app/src/main/marmotkit/MARMOT_VERSION", "marmotkit-rc-bump.yml", "automation/marmotkit-rc"
+    ),
+    "marmot-protocol/marmot-agents": Repo(
+        "crates/marmot-agent/Cargo.toml", "mdk-rc-bump.yml", "mdk-rc/", merges_itself=True
+    ),
+}
+VERSION = re.compile(r"\d+\.\d+\.\d+-rc\.\d+")
+PINNED = re.compile(r'(?:mdk-sha[:=]\s*|mdk\.git"\s*,\s*rev\s*=\s*")([0-9a-f]{40})')
+QUERY = """
+query($owner: String!, $name: String!, $pin: String!, $branches: String!) {
+  viewer { login }
+  mdk: repository(owner: "marmot-protocol", name: "mdk") {
+    ref(qualifiedName: "refs/heads/rc-meta") { target { ... on Commit {
+      history(first: 1, path: "rc/latest.json") { nodes { committedDate } }
+      file(path: "rc/latest.json") { object { ... on Blob { text } } }
+    } } }
+  }
+  repository(owner: $owner, name: $name) {
+    defaultBranchRef { name target { ... on Commit { file(path: $pin) { object { ... on Blob { text } } } } } }
+    refs(refPrefix: "refs/heads/", query: $branches, first: 50) { nodes { name
+      associatedPullRequests(states: OPEN, first: 1) { nodes {
+        number url isDraft mergeable
+        assignees(first: 10) { nodes { login } }
+        commits(last: 50) { nodes { commit { message author { name user { login } } } } }
+        head: commits(last: 1) { nodes { commit { oid committedDate
+          file(path: $pin) { object { ... on Blob { text } } }
+          statusCheckRollup { contexts(first: 100) { nodes {
+            ... on CheckRun { name conclusion startedAt completedAt checkSuite { workflowRun { workflow { name } } } }
+            ... on StatusContext { context state createdAt }
+          } } }
+        } } }
+      } }
+    } }
+  }
+}
+"""
+
+
+class CannotTell(Exception):
+    """GitHub did not answer, or not with what this script expects."""
+
+
+def api(*args: str) -> dict:
+    """What `gh api` answers. A scheduler's PATH often lacks the folder that gh is in."""
+    folders = [os.environ.get("PATH", ""), "/opt/homebrew/bin", "/usr/local/bin", "/home/linuxbrew/.linuxbrew/bin"]
+    gh = shutil.which("gh", path=os.pathsep.join(folders))
+    if gh is None:
+        raise CannotTell("gh is not installed where this script can find it")
+    try:
+        done = subprocess.run([gh, "api", *args], capture_output=True, text=True, timeout=18)
+    except subprocess.TimeoutExpired:
+        raise CannotTell("GitHub did not answer in time") from None
+    if done.returncode != 0:
+        raise CannotTell(done.stderr.strip() or "gh failed without a message")
+    return json.loads(done.stdout or "{}")
+
+
+class Seen(NamedTuple):
+    me: str
+    version: str  # MDK's newest candidate
+    commit: str
+    published: str
+    base: str  # the branch the pin moves on
+    pin: str  # the text of the pin file there
+    proposals: list  # open pull requests that move the pin; one for the newest candidate comes first
+
+
+def look(name: str) -> Seen:
+    """Ask GitHub once for everything, and print the facts an agent starts from."""
+    repo = REPOS[name]
+    owner, short = name.split("/")
+    fields = {"query": QUERY, "owner": owner, "name": short, "pin": repo.pin, "branches": repo.branches}
+    data = api("graphql", *(arg for key, value in fields.items() for arg in ("-f", f"{key}={value}")))["data"]
+    feed = data["mdk"]["ref"]["target"]
+    newest = json.loads(feed["file"]["object"]["text"])
+    commit, base = newest["source_sha"], data["repository"]["defaultBranchRef"]
+    proposals = [
+        pr
+        for ref in data["repository"]["refs"]["nodes"]
+        if ref["name"].startswith(repo.branches)
+        for pr in ref["associatedPullRequests"]["nodes"]
+    ]
+    proposals.sort(key=lambda pr: (commit in pin_in(pr), pr["number"]), reverse=True)
+    seen = Seen(
+        me=data["viewer"]["login"],
+        version=newest["version"],
+        commit=commit,
+        published=feed["history"]["nodes"][0]["committedDate"],
+        base=base["name"],
+        pin=base["target"]["file"]["object"]["text"],
+        proposals=proposals,
+    )
+    print(f"MDK's newest candidate: {seen.version} ({commit[:8]}, {newest['impact']}), published {seen.published}")
+    print(f"{name} pins {label(seen.pin)} on {seen.base}")
+    pinned = PINNED.search(seen.pin)
+    if pinned and commit not in seen.pin:
+        print(f"MDK's changes since: https://github.com/marmot-protocol/mdk/compare/{pinned.group(1)}...{commit}")
+    for pr in proposals:
+        print(f"Pull request for {label(pin_in(pr))}: {pr['url']}{' (draft)' if pr['isDraft'] else ''}")
+    return seen
+
+
+def pin_in(pr: dict) -> str:
+    return pr["head"]["nodes"][0]["commit"]["file"]["object"]["text"]
+
+
+def label(pin: str) -> str:
+    """The candidate a pin file names, or else the start of its commit."""
+    version, commit = VERSION.search(pin), PINNED.search(pin)
+    return version.group() if version else commit.group(1)[:8] if commit else "something else"
+
+
+def decide(name: str, seen: Seen, now: float) -> tuple[str, str]:
+    """What to do ("act", "wait", or "start" for the bump workflow), and why."""
+    repo = REPOS[name]
+    if seen.commit in seen.pin:
+        return "wait", f"{seen.version} is pinned already"
+    pr = seen.proposals[0] if seen.proposals else None
+    others = others_on(pr, seen.me) if pr else []
+    if others:
+        return "wait", f"{', '.join(others)} is working on #{pr['number']}"
+    if pr and seen.commit in pin_in(pr):
+        return on_the_proposal(pr, repo, now)
+
+    runs = api(f"repos/{name}/actions/workflows/{repo.workflow}/runs?per_page=1&created=%3E%3D{seen.published}")
+    if not runs["workflow_runs"]:
+        command = f"gh workflow run {repo.workflow} --repo {name} --ref {seen.base}"
+        return "start", f"the bump workflow has not looked at {seen.version} yet: {command}"
+    run = runs["workflow_runs"][0]
+    if run["status"] != "completed":
+        return "wait", f"the bump workflow is running: {run['html_url']}"
+    if run["conclusion"] != "success":
+        return "act", f"the bump workflow failed: {run['html_url']}"
+    if pr:
+        return "act", f"the bump workflow did not move #{pr['number']} to {seen.version}: {run['html_url']}"
+    return "wait", f"the bump workflow chose not to propose {seen.version}: {run['html_url']}"
+
+
+def others_on(pr: dict, me: str) -> list[str]:
+    """Who else is working on it: the assignees, unless `me` is one, and everyone who added commits."""
+    assigned = {node["login"] for node in pr["assignees"]["nodes"]}
+    people = set() if me in assigned else assigned
+    for node in pr["commits"]["nodes"]:
+        author = node["commit"]["author"]
+        if "MarmotKit-RC-Bump: true" not in node["commit"]["message"] and not author["name"].endswith("[bot]"):
+            people.add((author["user"] or {}).get("login") or author["name"])
+    return sorted(people - {me})
+
+
+def on_the_proposal(pr: dict, repo: Repo, now: float) -> tuple[str, str]:
+    """The pull request moves the pin to the newest candidate: what do its checks say?"""
+    commit = pr["head"]["nodes"][0]["commit"]
+    checks = checks_on(commit)
+    print(f"Checks on {commit['oid'][:8]}: {len(checks)}")
+    for name, (outcome, _) in sorted(checks.items()):
+        if outcome != "passed":
+            print(f"  {outcome}: {name}")
+    outcomes = {outcome for outcome, _ in checks.values()}
+    still_for = now - max([when(commit["committedDate"]), *(moved for _, moved in checks.values())])
+    if pr["mergeable"] == "CONFLICTING":
+        return "act", f"#{pr['number']} has conflicts"
+    if not checks or "running" in outcomes:
+        if still_for < CHECKS_STALL:
+            return "wait", "its checks have not finished"
+        return "act", "its checks have stalled"
+    if "failed" in outcomes:
+        return "act", "checks failed"
+    if repo.merges_itself and still_for < MERGE_TAKES:
+        return "wait", "every check passed, and the bump workflow is about to merge it"
+    return "act", "every check passed"
+
+
+def checks_on(commit: dict) -> dict[str, tuple[str, float]]:
+    """Each check's newest outcome ("passed", "failed" or "running"), and when it last started or ended."""
+    checks: dict[str, tuple[str, float]] = {}
+    for node in (commit["statusCheckRollup"] or {"contexts": {"nodes": []}})["contexts"]["nodes"]:
+        if "context" in node:
+            name, result, moved = node["context"], node["state"], node["createdAt"]
+        else:
+            run = (node["checkSuite"] or {}).get("workflowRun")
+            name = f"{run['workflow']['name']} / {node['name']}" if run else node["name"]
+            result, moved = node["conclusion"], node["completedAt"] or node["startedAt"] or commit["committedDate"]
+        if result in (None, "PENDING", "EXPECTED"):
+            outcome = "running"
+        else:
+            outcome = "passed" if result in ("SUCCESS", "NEUTRAL", "SKIPPED") else "failed"
+        if name not in checks or checks[name][1] <= when(moved):
+            checks[name] = (outcome, when(moved))
+    return checks
+
+
+def when(stamp: str) -> float:
+    return datetime.fromisoformat(stamp.replace("Z", "+00:00")).timestamp()
+
+
+def clock(stamp: float) -> str:
+    return time.strftime("%Y-%m-%d %H:%M", time.localtime(stamp))
+
+
+class Memory:
+    """What this machine remembers about one repository's bumps, for the scheduler."""
+
+    def __init__(self, name: str) -> None:
+        home = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
+        self.path = home / "agent-tools/bump-marmotkit" / f"{name.replace('/', '-')}.json"
+        self.looked = self.started = 0.0  # when it last saw an answer, and when it last started an agent
+        self.candidate = self.done = ""  # what that agent was for, and what agents are done with
+        try:
+            vars(self).update(json.loads(self.path.read_text()), path=self.path)
+        except (OSError, ValueError):
+            pass
+
+    def save(self, **changes: object) -> None:
+        vars(self).update(changes)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        values = {key: value for key, value in vars(self).items() if key != "path"}
+        self.path.write_text(json.dumps(values) + "\n")
+
+
+def gate(name: str, memory: Memory, now: float) -> bool:
+    """Whether a scheduler should start an agent now."""
+    try:
+        seen, todo, why = find_out(name, now)
+        if todo == "start":
+            workflow = f"repos/{name}/actions/workflows/{REPOS[name].workflow}"
+            api("-X", "POST", f"{workflow}/dispatches", "-f", f"ref={seen.base}")
+            todo, why = "wait", f"started the bump workflow for {seen.version}"
+    except CannotTell as error:
+        print(f"Could not find out: {error}")
+        if now - memory.looked < BLIND:
+            return False
+        memory.save(looked=now)
+        return True
+    memory.save(looked=now)
+    if todo == "act" and memory.done == seen.version:
+        todo, why = "wait", f"an agent is done with {seen.version}"
+    elif todo == "act" and now - memory.started < AGENT_HAS:
+        todo, why = "wait", f"an agent has been on {memory.candidate} since {clock(memory.started)}"
+    print(f"{todo}: {why}")
+    if todo == "act":
+        memory.save(candidate=seen.version, started=now)
+    return todo == "act"
+
+
+def find_out(name: str, now: float) -> tuple[Seen, str, str]:
+    try:
+        seen = look(name)
+        return (seen, *decide(name, seen, now))
+    except (LookupError, TypeError, ValueError) as error:
+        raise CannotTell(f"GitHub's answer is not what this script expects: {error!r}") from error
+
+
+def this_repository() -> str:
+    done = subprocess.run(["git", "remote", "get-url", "origin"], capture_output=True, text=True)
+    found = re.search(r"[:/]([\w.-]+/[\w.-]+?)(?:\.git)?/?$", done.stdout.strip())
+    return found.group(1) if found else "this folder"
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("repository", nargs="?", metavar="OWNER/REPO")
+    parser.add_argument("--gate", action="store_true")
+    parser.add_argument("--done", metavar="VERSION")
+    args = parser.parse_args()
+    name = args.repository or this_repository()
+    if name not in REPOS:
+        parser.error(f"{name} is not one of {', '.join(REPOS)}")
+    memory, now = Memory(name), time.time()
+    if args.done:
+        version = VERSION.search(args.done)
+        if not version:
+            parser.error(f"{args.done} is not a release candidate")
+        memory.save(done=version.group(), started=0.0)
+        print(f"Noted: nothing is left to do for {version.group()} in {name}")
+        return 0
+    if args.gate:
+        return 0 if gate(name, memory, now) else 1
+    try:
+        _, todo, why = find_out(name, now)
+    except CannotTell as error:
+        print(f"Could not find out: {error}")
+        return 2
+    if now - memory.started < AGENT_HAS:
+        print(f"The schedule started an agent for {memory.candidate} at {clock(memory.started)}")
+    print(f"{todo}: {why}")
+    return 1 if todo == "wait" else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
