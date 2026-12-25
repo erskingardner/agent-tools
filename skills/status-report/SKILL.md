@@ -72,8 +72,8 @@ just before you answer.
 ## 3. Do what is yours
 
 If something of this thread is stuck and you know what to do, do it now and say so
-in the answer: merge what you were asked to land, answer a sub-session, start a
-check again that failed for no fault of the change, watch a pull request that
+in the answer: merge your pull request that is ready, answer a sub-session, start
+a check again that failed for no fault of the change, watch a pull request that
 nobody watches. Go on with what the user has approved instead of asking again, but
 do not start anything new because of the question.
 

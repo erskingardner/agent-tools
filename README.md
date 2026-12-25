@@ -65,8 +65,8 @@ What only matters for one kind of task belongs in a skill.
 A skill here says how the work goes everywhere. What only one repository needs
 goes in that repository, in `.agents/<skill>.md`: the skill reads that file
 first, and it wins where the two differ. For example, `.agents/land-change.md`
-can say to merge by default, which checks to run and which commit trailers to
-write, and `.agents/review-local.md` is handed to every reviewer.
+can say to stop before the merge, which checks to run and which commit trailers
+to write, and `.agents/review-local.md` is handed to every reviewer.
 
 Do not copy a skill into a repository to change it. Both copies then load under
 the same name, and they drift apart.
