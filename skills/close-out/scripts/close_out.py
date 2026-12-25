@@ -11,7 +11,8 @@ Everything else is kept, with the reason. There is no way to force it.
 Without --remove nothing changes. With it, each branch that can go loses its
 worktree, its local branch, and its remote branch if that holds nothing more. A
 branch that is checked out in the main checkout is replaced there by the default
-branch, brought up to date. Exits 1 if any branch was kept.
+branch, brought up to date. A branch that is left on the remote only counts too.
+Exits 1 if any branch was kept or not found.
 """
 
 import json
@@ -45,10 +46,15 @@ def worktrees() -> list[tuple[Path, str]]:
     return found
 
 
-def position(branch: str) -> tuple[str, Path | None]:
-    """The branch's last commit, and the worktree that has it checked out."""
-    tip = run("git", "rev-parse", "--verify", f"refs/heads/{branch}")
-    return tip, next((path for path, checked_out in worktrees() if checked_out == branch), None)
+def position(branch: str) -> tuple[str, str, Path | None]:
+    """The branch's ref, its last commit, and the worktree that has it checked out.
+
+    The ref is the remote one if there is no local branch, and "" if there is neither."""
+    for ref in (f"refs/heads/{branch}", f"refs/remotes/origin/{branch}"):
+        if succeeds("git", "show-ref", "--verify", ref):
+            tree = next((path for path, checked_out in worktrees() if checked_out == branch), None)
+            return ref, run("git", "rev-parse", "--verify", ref), tree
+    return "", "", None
 
 
 def pull_requests(status: str, side: str, branch: str) -> list[dict]:
@@ -83,11 +89,15 @@ def main() -> int:
     main_checkout = worktrees()[0][0]
     kept = False
     for branch in branches:
-        tip, tree = position(branch)
+        ref, tip, tree = position(branch)
+        if not ref:
+            kept = True
+            print(f"NOT FOUND {branch}: there is no such branch here or on origin")
+            continue
         landed = where_landed(branch, tip, default)
         reasons, ignored = [], []
         # Asking GitHub took a moment, and other agents work in this repository too.
-        if position(branch) != (tip, tree):
+        if position(branch) != (ref, tip, tree):
             reasons.append("somebody committed to it or checked it out during this check")
         if branch == default:
             reasons.append("it is the default branch")
@@ -127,10 +137,11 @@ def main() -> int:
             run("git", "worktree", "remove", str(tree), cwd=main_checkout)
         # `git branch -D` would delete a commit added since the check. update-ref does not,
         # but it does not look whether somebody has the branch checked out.
-        if position(branch)[1]:
+        if position(branch)[2]:
             raise RuntimeError(f"kept {branch}: somebody checked it out just now")
-        run("git", "update-ref", "--no-deref", "-d", f"refs/heads/{branch}", tip, cwd=main_checkout)
-        succeeds("git", "config", "--remove-section", f"branch.{branch}")
+        if ref.startswith("refs/heads/"):
+            run("git", "update-ref", "--no-deref", "-d", ref, tip, cwd=main_checkout)
+            succeeds("git", "config", "--remove-section", f"branch.{branch}")
 
         pushed = run("git", "ls-remote", "origin", f"refs/heads/{branch}").partition("\t")[0]
         if not pushed:

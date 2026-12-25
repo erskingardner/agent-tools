@@ -101,6 +101,20 @@ class CloseOutTest(RepoTest):
         self.assertEqual(self.branches(self.origin), ["feature", "master"])
         self.assertEqual(self.branches(self.repo), ["master"])
 
+    def test_a_branch_left_on_the_remote_only_goes_if_it_landed(self) -> None:
+        unmerged = self.branch("unmerged")
+        tree = self.branch("feature", "three\n")
+        self.squash_merge(tree)
+        for name in ("unmerged", "feature"):
+            self.git(self.repo, "worktree", "remove", str(self.tmp / name))
+            self.git(self.repo, "branch", "-q", "-D", name)
+        self.assertFalse(unmerged.exists())
+        shown = self.close_out("--remove", "mistyped", "unmerged", "feature", code=1)
+        self.assertIn("NOT FOUND mistyped", shown)
+        self.assertIn("KEEP unmerged: its last commit", shown)
+        self.assertIn("REMOVE feature: in #7", shown)
+        self.assertEqual(self.branches(self.origin), ["master", "unmerged"])
+
     def test_a_local_branch_named_like_the_remote_one_proves_nothing(self) -> None:
         tree = self.branch("feature")
         self.git(self.repo, "branch", "origin/master", "feature")
