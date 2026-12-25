@@ -23,8 +23,9 @@ filters   --account, --session, --group    the beginning of the reference; --gro
           --from, --until                  2026-12-04T07:30, UTC unless it ends in an offset like +01:00
           sessions shows a session whole if one of its rows matches
 
-PATH is an archive, a folder or a single file, whatever its name. Archives are read in place, nothing is
-unpacked. A row that several files hold counts once. Times are UTC, by the clock of the device.
+PATH is an archive, a folder or a single file, whatever its name, together at most 1 GiB. Archives are read
+in place, nothing is unpacked. A row that several files hold counts once. If they disagree about it, every
+version counts, and a note names the row. Times are UTC, by the clock of the device.
 "start-up rows" are what every start writes about each group (reasons "opened" and "hydrate_...").
 Exits 1 if there is no audit row, or if a file cannot be read.
 """
@@ -33,6 +34,8 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import heapq
+import io
 import json
 import re
 import signal
@@ -49,6 +52,8 @@ REF = "marmot-audit-ref/v5"
 REFERENCE = re.compile(r"[0-9a-f]{32,}")
 PROBLEM = re.compile(r"_(error|failure|failed|loss|not_started|paused|quarantined|refused|rolled_back|withdrawn)$")
 BECH32 = "qpzry9x8gf2tvdw0s3jn54khce6mua7l"
+LONGEST_LINE = 1 << 20  # MDK writes rows of up to 64 KiB
+MOST_BYTES = 1 << 30  # a device keeps 256 MiB per account, unless its user chose otherwise
 
 
 def lines(path: Path):
@@ -63,13 +68,17 @@ def lines(path: Path):
             for member in archive.infolist():
                 name = member.filename.rsplit("/", 1)[-1]
                 if name and not name.startswith("._"):
-                    with archive.open(member) as file:
-                        for line in file:
-                            yield name, line
+                    with io.BufferedReader(archive.open(member)) as file:
+                        yield from pieces(name, file)
     else:
         with path.open("rb") as file:
-            for line in file:
-                yield path.name, line
+            yield from pieces(path.name, file)
+
+
+def pieces(name: str, file: io.BufferedReader):
+    """A line that is far too long for a row comes in pieces, so that it cannot fill the memory."""
+    while line := file.readline(LONGEST_LINE):
+        yield name, line
 
 
 def audit_row(line: bytes) -> dict | None:
@@ -78,37 +87,49 @@ def audit_row(line: bytes) -> dict | None:
         if row["schema_version"] != SCHEMA:
             return None
         row["seq"], row["wall_time_ms"] = int(row["seq"]), int(row["wall_time_ms"])
-        row["source_ref"], row["session_id"], row["event"]["type"], row["group_ref"]
-    except (ValueError, TypeError, KeyError):
+        texts = row["source_ref"], row["session_id"], row["event"]["type"], row["group_ref"] or ""
+    except (ValueError, TypeError, KeyError, RecursionError):
         return None
-    return row
+    return row if all(isinstance(text, str) for text in texts) else None
+
+
+def name_of(row: dict) -> str:
+    return f"{row['source_ref'][:8]} {row['session_id'][:8]}:{row['seq']}"
 
 
 class Files:
-    """The audit rows of all files, each one once, and a count of everything else."""
+    """The audit rows of all files, each version of a row once, and a count of everything else."""
 
     def __init__(self, paths: list[Path]) -> None:
         self.paths = paths
         self.rows = self.twice = 0
         self.read: dict[Path, int] = {}
         self.others: Counter = Counter()
+        self.disputed: list[str] = []
 
     def __iter__(self):
-        seen: dict[tuple[str, str], set[int]] = defaultdict(set)
+        seen: dict[tuple[str, str], dict[int, list[int]]] = defaultdict(dict)
+        size = 0
         for path in self.paths:
             self.read.setdefault(path, 0)
             for name, line in lines(path):
+                size += len(line)
+                if size > MOST_BYTES:
+                    raise OSError("there is more than 1 GiB in these files, so name only those that you need")
                 if not line.strip():
                     continue
                 row = audit_row(line)
                 if row is None:
                     self.others[name] += 1
                     continue
-                numbers = seen[row["source_ref"], row["session_id"]]
-                if row["seq"] in numbers:
+                versions = seen[row["source_ref"], row["session_id"]].setdefault(row["seq"], [])
+                version = hash(json.dumps(row, sort_keys=True))
+                if version in versions:
                     self.twice += 1
                     continue
-                numbers.add(row["seq"])
+                if versions:
+                    self.disputed.append(name_of(row))
+                versions.append(version)
                 self.rows += 1
                 self.read[path] += 1
                 yield row
@@ -116,6 +137,9 @@ class Files:
     def report(self) -> None:
         if self.twice:
             print(f"{self.twice} rows are in more than one file and count once", file=sys.stderr)
+        if disputed := list(dict.fromkeys(self.disputed)):
+            more = f" and {len(disputed) - 8} more" if len(disputed) > 8 else ""
+            print(f"files disagree about a row, every version counts: {', '.join(disputed[:8])}{more}", file=sys.stderr)
         if self.others:
             names = [f"{name} ({count} lines)" for name, count in self.others.most_common(8)]
             more = f" and {len(self.others) - 8} more files" if len(self.others) > 8 else ""
@@ -384,10 +408,20 @@ def short(value) -> str:
 
 
 def list_rows(files: Files, args: argparse.Namespace) -> bool:
-    found = [row for row in files if matches(row, args)]
-    found.sort(key=lambda row: (row["wall_time_ms"], row["source_ref"], row["session_id"], row["seq"]))
+    matching = 0
+
+    def chosen():
+        nonlocal matching
+        for row in files:
+            if matches(row, args):
+                matching += 1
+                yield row
+
+    def place(row: dict) -> tuple:
+        return row["wall_time_ms"], row["source_ref"], row["session_id"], row["seq"]
+
     limit = args.limit if args.limit is not None else 0 if args.json else 200
-    for row in found[: limit or None]:
+    for row in heapq.nsmallest(limit, chosen(), place) if limit > 0 else sorted(chosen(), key=place):
         if args.json:
             print(json.dumps(row, separators=(",", ":")))
             continue
@@ -398,11 +432,10 @@ def list_rows(files: Files, args: argparse.Namespace) -> bool:
             event.setdefault("action", action.get("action"))
         event["operation_ref"] = context.get("operation_ref") or event.get("operation_ref")
         when = f"{clock(row['wall_time_ms'])}.{row['wall_time_ms'] % 1000:03}"
-        who = f"{row['source_ref'][:8]} {row['session_id'][:8]}:{row['seq']}"
-        print(f"{when} {who} group {(row['group_ref'] or '-')[:8]} {kind} {short(event)[1:-1]}".rstrip())
-    if limit and len(found) > limit:
-        print(f"{len(found) - limit} more rows match: narrow the filters, or use --limit 0", file=sys.stderr)
-    return bool(found)
+        print(f"{when} {name_of(row)} group {(row['group_ref'] or '-')[:8]} {kind} {short(event)[1:-1]}".rstrip())
+    if 0 < limit < matching:
+        print(f"{matching - limit} more rows match: narrow the filters, or use --limit 0", file=sys.stderr)
+    return bool(matching)
 
 
 def npub(text: str) -> bytes:
@@ -428,8 +461,12 @@ def reference(domain: str, kind: str, data: bytes) -> str:
 def references(value: str) -> list[tuple[str, str]]:
     """What stands in the files for this value, and in which fields."""
     diagnostic = "marmot-audit-operational-ref/v5"
-    if "://" in value:
-        return [(reference(REF, "endpoint", value.rstrip("/").encode()), "endpoint_ref of this relay")]
+    if value.isascii() and (relay := re.fullmatch(r"(wss?)://([^/?#\s]+)(\S*)", value)):
+        scheme, host, path = relay.groups()
+        address = f"{scheme}://{re.sub(':443$' if scheme == 'wss' else ':80$', '', host.lower())}"
+        # MDK defines the address with the slash, but its rows also have it without, as the app wrote it.
+        spellings = [address + "/", address] if path in ("", "/") else [address + "/" * (path[0] != "/") + path]
+        return [(reference(REF, "endpoint", text.encode()), f"endpoint_ref of {text}") for text in spellings]
     is_npub = value.lower().startswith("npub1")
     if not is_npub and not re.fullmatch("(?:[0-9a-fA-F]{2})+", value):
         raise ValueError("not an npub, a hex ID or a relay URL")
@@ -503,7 +540,7 @@ def main() -> int:
             show = {"groups": list_groups, "sessions": list_sessions, "rows": list_rows}[args.command]
             if not show(files, args) and files.rows:
                 print(f"none of the {files.rows} rows matches", file=sys.stderr)
-    except (OSError, EOFError, zipfile.BadZipFile, zlib.error) as error:
+    except (OSError, EOFError, RuntimeError, zipfile.BadZipFile, zlib.error) as error:
         print(f"cannot read everything: {error}", file=sys.stderr)
         return 1
     files.report()

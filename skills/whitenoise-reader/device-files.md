@@ -122,6 +122,9 @@ part about its row there.
   every group, but one request can serve up to 16 groups. Such rows stand next
   to each other with the same `endpoint_ref` and `duration_ms`: count the
   request once.
+- **One relay, two references.** A row hashes the relay's address as the app
+  wrote it, with or without the slash at its end. The same relay can stand
+  there under both, so look for both. `refs` prints them.
 - **A reason is a category, not the error.** Many different errors are written
   as `invalid_encoding`, and `unclassified` means that the text was withheld.
   Before you name a cause, find every place in MDK that writes that value.
@@ -139,5 +142,6 @@ whether the rows of this device arrived. Its windows are server receipt time,
 the times here are the device's.
 
 What a conclusion may say is in section 6 of [SKILL.md](SKILL.md), also for
-these files. Cite `session_id` (its beginning) and `seq`; finding, record and
+these files. If the script says that files disagree about a row, report every
+version of it. Cite `session_id` (its beginning) and `seq`; finding, record and
 query ids exist only in the reader.

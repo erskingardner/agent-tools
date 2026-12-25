@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
+import subprocess
+import sys
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
@@ -115,6 +118,25 @@ class DeviceAuditTest(RepoTest):
         self.assertIn("6 rows are in more than one file and count once", text)
         self.assertRegex(text, rf"rows from\n +3  {first}\n +3  {both}\n")
 
+    def test_two_versions_of_a_row_both_count_and_are_named(self) -> None:
+        first = self.file("first", *run("07:00:00", "07:00:09"), row(4, "07:00:05", "publish_outcome", outcome="accepted"))
+        second = self.file("second", row(4, "07:00:05", "publish_outcome", outcome="failed"))
+        for paths in (first, second), (second, first):
+            text = self.ask("rows", "--kind", "publish_outcome", *paths)
+            self.assertIn("outcome=accepted", text)
+            self.assertIn("outcome=failed", text)
+            self.assertIn(f"files disagree about a row, every version counts: {PHONE[:8]} {RUN[:8]}:4\n", text)
+            self.assertIn("UTC, 5 rows", self.ask("overview", *paths))
+        many = [row(n, "07:00:05", "publish_outcome", outcome=outcome) for n in range(1, 11) for outcome in ("a", "b", "c")]
+        text = self.ask("rows", self.file("many", *many))
+        self.assertIn(f"{RUN[:8]}:7, {PHONE[:8]} {RUN[:8]}:8 and 2 more\n", text)
+
+    def test_another_spelling_of_a_row_is_the_same_row(self) -> None:
+        one = row(4, "07:00:05", "publish_outcome", outcome="accepted")
+        text = self.ask("overview", self.file("a", one, {**dict(reversed(one.items())), "seq": 4}))
+        self.assertIn("1 rows are in more than one file and count once", text)
+        self.assertNotIn("disagree", text)
+
     def test_overview_names_what_is_missing(self) -> None:
         cut, hole = run("07:00:00", "07:00:09"), run("08:00:00", "08:00:09", session=LATER)
         text = self.ask("overview", self.file("a", *cut[1:2], hole[0], hole[1], {**hole[2], "seq": "9"}))
@@ -163,6 +185,31 @@ class DeviceAuditTest(RepoTest):
         self.assertIn("rows: dictation.jsonl (2 lines), old.jsonl (1 lines)\n", text)
         self.assertNotIn("._", text)
 
+    def test_a_damaged_row_does_not_stop_the_others(self) -> None:
+        good = row(4, "07:00:00", "sync_drain")
+        damaged = {**good, "source_ref": None}, {**good, "session_id": {}}, {**good, "group_ref": 7}, {**good, "event": {"type": 5}}
+        text = self.ask("overview", self.file("a", *damaged, "[" * 1_000_000, *run("07:00:00", "07:00:01")))
+        self.assertIn("UTC, 3 rows", text)
+        self.assertIn("rows: a (5 lines)\n", text)
+
+    def test_an_endless_line_in_an_archive_does_not_fill_the_memory(self) -> None:
+        export = self.zip("x.zip", audit=run("07:00:00", "07:00:01"))
+        with zipfile.ZipFile(export, "a", zipfile.ZIP_DEFLATED, compresslevel=1) as archive, archive.open("one-line", "w") as line:
+            for _ in range(256):
+                line.write(b"a" * (1 << 20))
+        with subprocess.Popen([SCRIPT, "overview", export], env=self.env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) as process:
+            text = process.stdout.read()
+            _, status, used = os.wait4(process.pid, 0)
+            process.returncode = os.waitstatus_to_exitcode(status)
+        self.assertIn("UTC, 3 rows", text)
+        self.assertLess(used.ru_maxrss * (1 if sys.platform == "darwin" else 1024), 128 << 20)
+
+    def test_more_than_a_gigabyte_is_refused(self) -> None:
+        large = self.file("large", *run("07:00:00", "07:00:01"))
+        os.truncate(large, (1 << 30) + 1)  # zeros that take no room on the disk
+        text = self.ask("overview", large, code=1)
+        self.assertEqual(text, "cannot read everything: there is more than 1 GiB in these files, so name only those that you need\n")
+
     def test_a_folder_and_a_file_with_any_name_will_do(self) -> None:
         (self.tmp / "logs").mkdir()
         self.file("logs/audit-v5.jsonl-2.json", *run("07:00:00", "07:00:01"))
@@ -187,6 +234,9 @@ class DeviceAuditTest(RepoTest):
             data[31:33] = start * 2  # the member's own bytes begin at 31: its header has 30 and its name one
             damaged.write_bytes(data)
             self.assertIn("cannot read everything", self.ask("overview", damaged, code=1))
+        data[data.index(b"PK\1\2") + 8] |= 1  # needs a password
+        damaged.write_bytes(data)
+        self.assertIn("password required", self.ask("overview", damaged, code=1))
 
     # builds
 
@@ -267,6 +317,8 @@ class DeviceAuditTest(RepoTest):
         export = self.file("a", row(8, "07:00:03", "send_entry"), row(9, "07:00:01", "ingest_entry", MAC), row(7, "07:00:02", "sync_drain"))
         kinds = [line.split()[6] for line in self.ask("rows", export).splitlines()]
         self.assertEqual(kinds, ["ingest_entry", "sync_drain", "send_entry"])
+        rows = [json.loads(line) for line in self.ask("rows", "--json", export).splitlines()]
+        self.assertEqual([one["event"]["type"] for one in rows], kinds)
 
     def test_filters(self) -> None:
         export = self.file(
@@ -323,6 +375,7 @@ class DeviceAuditTest(RepoTest):
         rows = [json.loads(line) for line in self.ask("rows", "--json", export).splitlines()]
         self.assertEqual([one["seq"] for one in rows], list(range(1, 206)))
         self.assertEqual((rows[0]["wall_time_ms"], rows[0]["event"]["message_ref"]), (at("07:00:00"), "ab" * 32))
+        self.assertEqual(self.ask("rows", "--limit", "0", export).count("sync_drain"), 205)
         first, note = self.ask("rows", "--json", "--limit", "1", export).splitlines()
         self.assertEqual((json.loads(first)["seq"], note[:22]), (1, "204 more rows match: n"))
 
@@ -334,13 +387,16 @@ class DeviceAuditTest(RepoTest):
     # refs
 
     def test_references_are_those_of_mdk(self) -> None:
-        """The values come from MDK: tests/fixtures/v5 and src/audit/tests.rs in crates/marmot-forensics."""
+        """The values come from MDK's crates/marmot-forensics: its tests, and diagnostic_ref() called with this ID."""
         text = self.ask("refs", bytes(range(32)).hex())
         for value, field in (
             ("e88b59057994eb345e54fba5bf20c87227010c7bb362dbed5bb292a780cdc4aa", "group_ref"),
             ("0d18a440cc8dbffcf0c801b38038f27d03233c7189e802c25be9fbf513a9bcd2", "outer_event_ref"),
             ("9eb8f6f60ce663616720f94a34aae5c8ce3f6c0b36461aa0206aed3a06972a8c", "member_ref"),
             ("8e66aded45480108db05bdf8af61c8d8", "local_member_ref"),
+            ("569e0a73efd1615ef4bb1ed3eefce4d0af06ebccfd3cb5f47114ba6a9ece2d1f", "nostr_event_diagnostic_ref"),
+            ("6cc40d85b2941b04b4443d00776449b35a96f3f7e841d1bda11dc9f255932206", "gift_wrap_event_diagnostic_ref"),
+            ("49bc531ea0f211e0ffee236df57bd55fb5a6154293ee11da33a80655a04664aa", "transport_group_ref"),
         ):
             self.assertIn(f"  {value}  {field}", text)
         text = self.ask("refs", bytes(range(16)).hex())
@@ -354,13 +410,27 @@ class DeviceAuditTest(RepoTest):
         self.assertEqual(len(named), 2)
         self.assertEqual(by_key[-2:], named)
 
-    def test_a_relay_has_one_reference_with_and_without_a_slash(self) -> None:
-        plain, slash = (self.ask("refs", url).split()[1] for url in ("wss://relay.example", "wss://relay.example/"))
-        self.assertEqual(plain, slash)
+    def test_a_relay_is_found_as_mdk_defines_it_and_as_its_rows_have_it(self) -> None:
+        """MDK's tests/fixtures/v5/endpoints.json has the first value of each, its from_normalized_url() gave the second."""
+        plain = "8ccb9ad2be51b0e5451c601f0779066317e4b3da583d8906e107bc5bb648498e"
+        for url, *expected in (
+            ("wss://RELAY.invalid", "03ed2da7d8811cb3c4caa9e866af1950c3a9f6843f05daab52194e16ee413d10", plain),
+            ("wss://relay.invalid:443/", "03ed2da7d8811cb3c4caa9e866af1950c3a9f6843f05daab52194e16ee413d10", plain),
+            ("ws://relay.invalid:80", "9cb5feea4b8de5468db8c860e00611b276d00d5be5ce1a6fc3803405c4b50834",
+             "1d8f7174b902b6b4f24abbe379e70fb90fc1d315e5a6444449ee3872f7cfadba"),
+            ("wss://relay.invalid/a", "ada92165b49ffd35c678dbca72e33900809258702afba0c965c7b6dc9498b2b4"),
+            ("wss://relay.invalid/a/", "e25a865a07807ec2e6580c858e95a3e870d32fc9f20252954f49df6125100d83"),
+            ("wss://relay.invalid/a?x=1", "adb18415691080f237c1b6629c1a24611aaf16edb07ca89169ef008096781f86"),
+            ("wss://relay.invalid/a?x=2", "92c66bc53e2868c767a1b7db6653385ff362843aa5c1de48c242806d23937ec1"),
+        ):
+            self.assertEqual([line.split()[0] for line in self.ask("refs", url).splitlines()[1:]], expected, url)
+        short, whole = (self.ask("refs", f"wss://relay.invalid{path}").splitlines()[1:] for path in ("?x=1", "/?x=1"))
+        self.assertEqual(short, whole)
+        self.assertNotIn(plain, self.ask("refs", "wss://relay.invalid:80"))
 
     def test_a_typing_error_is_not_answered(self) -> None:
         self.assertIn("a character is wrong", self.ask("refs", "npub10elfcs4fr0l0r8af98jlmgdh9c8tcxjvz9qkw038js35mp4dma8qzvjptq", code=2))
-        for text in ("abc", "xyz1", "/some/file.zip"):
+        for text in ("abc", "xyz1", "/some/file.zip", "https://relay.example", "wss://r\u00e9lais.example"):
             self.assertIn(f"{text}: not an npub, a hex ID or a relay URL", self.ask("refs", text, code=2))
 
     def test_a_secret_key_is_refused_and_not_repeated(self) -> None:
