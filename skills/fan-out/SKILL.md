@@ -112,8 +112,9 @@ A sub-session knows nothing of this thread, so its brief has to stand alone:
 
 A piece can also end in an answer, such as a measurement or a decision, instead
 of a pull request. Then leave out what the text says about branches, reviews and
-pull requests, and ask for the answer and what supports it in the report. Check it
-and post it on the issue yourself.
+pull requests, and ask for the answer, what supports it, and the commit of a
+freshly fetched `origin/<base>` that it holds for. Check it and post it on the
+issue yourself.
 
 ## 4. Run them
 
@@ -154,8 +155,10 @@ open ones again: a conflict or an outdated branch goes back to its child.
 
 **When a piece is stuck.** If the issue, the code or something the user said
 settles it, answer the child. If not, pause that piece, keep the others going,
-and bring the question to the user with what you recommend. When a second piece
-fails for the same reason, start no more: then the plan is wrong, not the piece.
+and bring the question to the user with what you recommend. Put it on the tracking
+issue in the same moment, and take it off when it is answered: while you go on with
+the rest, nobody can see it anywhere else. When a second piece fails for the same
+reason, start no more: then the plan is wrong, not the piece.
 
 ## 6. Keep the tracking issue true
 

@@ -1,5 +1,7 @@
 """pending_bump.py: an agent starts when a candidate needs one, and only once."""
 
+from __future__ import annotations
+
 import json
 import time
 from collections.abc import Callable
