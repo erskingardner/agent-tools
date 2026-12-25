@@ -1,5 +1,7 @@
 """release_state.py: the builds, versions and approvals it names are the real ones."""
 
+from __future__ import annotations
+
 import json
 import re
 

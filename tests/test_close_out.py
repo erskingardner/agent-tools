@@ -1,5 +1,7 @@
 """close_out.py: what landed goes, and nothing that would be lost does."""
 
+from __future__ import annotations
+
 import json
 import shutil
 from pathlib import Path
