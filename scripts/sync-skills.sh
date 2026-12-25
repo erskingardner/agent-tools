@@ -181,19 +181,6 @@ for target in "${TARGETS[@]}"; do
   fi
 done
 
-shopt -s nullglob
-skills=("$SKILLS_SRC"/*/)
-if [[ ${#skills[@]} -eq 0 ]]; then
-  for target in "${TARGETS[@]}"; do
-    IFS=":" read -r tool mode dest_root <<< "$target"
-    if [[ "$mode" == "copy" && -f "$dest_root/$MANIFEST_NAME" ]]; then
-      : > "$dest_root/$MANIFEST_NAME"
-    fi
-  done
-  echo "  (no skills found)"
-  exit 0
-fi
-
 # Prepare fresh manifests for copy targets.
 for target in "${TARGETS[@]}"; do
   IFS=":" read -r tool mode dest_root <<< "$target"
@@ -203,7 +190,8 @@ for target in "${TARGETS[@]}"; do
   fi
 done
 
-for skill_dir in "${skills[@]}"; do
+shopt -s nullglob
+for skill_dir in "$SKILLS_SRC"/*/; do
   name="$(basename "$skill_dir")"
   # skip hidden dirs
   [[ "$name" == .* ]] && continue

@@ -14,13 +14,13 @@ def past(minutes: int) -> str:
     return f"{datetime.now(timezone.utc) - timedelta(minutes=minutes):%Y-%m-%dT%H:%M:%SZ}"
 
 
-def check(name: str, state: str, minutes: int = 30, workflow: str = "CI") -> dict:
+def check(name: str, state: str, minutes: int = 30, workflow: str = "CI", event: str = "push", run: int = 2) -> dict:
     """A check that got into this state so many minutes ago. One that has ended was started ten minutes earlier."""
     open_ = state in ("QUEUED", "IN_PROGRESS", "WAITING", "PENDING", "REQUESTED")
     return {
         "name": name, "status": state if open_ else "COMPLETED", "conclusion": None if open_ else state,
         "startedAt": past(minutes if open_ else minutes + 10), "completedAt": None if open_ else past(minutes),
-        "checkSuite": {"workflowRun": {"workflow": {"name": workflow}}},
+        "checkSuite": {"id": f"{workflow} {event} {run}", "workflowRun": {"event": event, "workflow": {"id": workflow}}},
     }
 
 
@@ -101,6 +101,7 @@ class WhatWaitsTest(RepoTest):
 
     def test_each_pull_request_is_in_the_right_group_with_its_reason(self) -> None:
         green, red = check("Tests", "SUCCESS"), check("Tests", "FAILURE")
+        replaced = check("Tests", "FAILURE", 90, run=1)
         moving = {"autoMergeRequest": {"enabledAt": past(5)}}
         for case, pr, group, reason in [
             ("green", pull(green, check("Docs", "SKIPPED", 25)), "Ready to merge", "green for 25 min"),
@@ -112,11 +113,23 @@ class WhatWaitsTest(RepoTest):
             ("timed out", pull(check("Tests", "TIMED_OUT")), "Needs a repair", "failed: Tests"),
             ("status failed", pull(status("ci/x", "ERROR")), "Needs a repair", "failed: ci/x"),
             ("optional", pull(red, mergeStateStatus="UNSTABLE"), "Needs a repair", "failed (not required): Tests"),
-            ("failed again", pull(check("Tests", "SUCCESS", 90), red), "Needs a repair", "failed: Tests"),
-            ("fixed by a second run", pull(green, check("Tests", "FAILURE", 90)), "Ready to merge", "green for 30 min"),
-            ("same name elsewhere", pull(green, check("Tests", "FAILURE", 90, "Nightly")), "Needs a repair", "failed: Tests"),
+            ("failed again", pull(check("Tests", "SUCCESS", 90, run=1), red), "Needs a repair", "failed: Tests"),
+            ("fixed by a second run", pull(green, replaced), "Ready to merge", "green for 30 min"),
+            ("name that the second run does not have", pull(green, {**replaced, "name": "${{ x }}"}), "Ready to merge", "green for 30"),
             (
-                "started again, not running yet", pull({**check("Tests", "QUEUED"), "startedAt": None}, red),
+                "last check of the first run, started after the second run",
+                pull(check("Tests", "IN_PROGRESS", 40), replaced, check("All", "FAILURE", 20, run=1)),
+                "Checks are not done", "running for 40 min: Tests",
+            ),
+            ("same name elsewhere", pull(green, check("Tests", "FAILURE", 90, "Nightly")), "Needs a repair", "failed: Tests"),
+            ("same workflow, other event", pull(green, check("Tests", "FAILURE", 90, event="x")), "Needs a repair", "failed: Tests"),
+            (
+                "from two apps without a workflow",
+                pull(*({**ended, "checkSuite": {"id": app, "workflowRun": None}} for app, ended in (("a", replaced), ("b", green)))),
+                "Needs a repair", "failed: Tests",
+            ),
+            (
+                "started again, not running yet", pull({**check("Tests", "QUEUED"), "startedAt": None}, replaced),
                 "Checks are not done", "queued for an unknown time: Tests",
             ),
             ("failed on its way", pull(red, **moving), "Needs a repair", "failed: Tests; auto-merge is on"),

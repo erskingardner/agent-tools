@@ -288,11 +288,16 @@ def wait(repo: str, number: str, past: str | None, every: float) -> bool:
                 break
             past = past if gates else None  # it got past that one, so the next time it is a new one
         time.sleep(every)
-    print("\n".join([f"{run['name']}: {told(run)}", *job_lines(repo, run)]))
+    print(f"{run['name']}: {told(run)}")
     if gates:
         print(f"needs approval for {', '.join(gates)}")
     if held:
         print("held up by an earlier run in the same concurrency group, which may itself wait for an approval")
+    try:
+        for line in job_lines(repo, run):
+            print(line)
+    except CannotTell as error:  # what ended the wait is known all the same
+        print(f"could not find out about its jobs: {error}")
     return run["conclusion"] in (None, "success")
 
 

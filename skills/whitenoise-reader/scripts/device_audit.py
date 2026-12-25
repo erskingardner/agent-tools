@@ -57,6 +57,7 @@ BECH32 = "qpzry9x8gf2tvdw0s3jn54khce6mua7l"
 LONGEST_LINE = 1 << 20  # MDK writes rows of up to 64 KiB
 MOST_BYTES = 1 << 30  # a device keeps 256 MiB per account, unless its user chose otherwise
 MOST_CELLS = 10_000  # nobody reads a larger table
+YEAR_10000 = 253_402_300_800_000  # Python knows no later time
 
 
 def lines(path: Path):
@@ -92,9 +93,19 @@ def audit_row(line: bytes) -> dict | None:
         row["seq"], row["wall_time_ms"] = int(row["seq"]), int(row["wall_time_ms"])
         group = row["group_ref"]
         texts = row["source_ref"], row["session_id"], row["event"]["type"], "" if group is None else group
-    except (ValueError, TypeError, KeyError, RecursionError):
+    except (ValueError, TypeError, KeyError, RecursionError, OverflowError):
         return None
-    return row if all(isinstance(text, str) for text in texts) else None
+    return row if all(isinstance(text, str) for text in texts) and 0 <= row["wall_time_ms"] < YEAR_10000 else None
+
+
+def inside(value, *path):
+    """What stands there in a row, or None. A row may lack it, and a damaged one may have anything anywhere."""
+    try:
+        for step in path:
+            value = value[step]
+    except (KeyError, IndexError, TypeError):
+        return None
+    return value
 
 
 def name_of(row: dict) -> str:
@@ -164,7 +175,7 @@ def problem(event: dict) -> str | None:
         return f"{kind}: {state}"
     if not PROBLEM.search(kind):
         return None
-    refusal = (event.get("refusals") or [{}])[0].get("refusal_category")
+    refusal = inside(event, "refusals", 0, "refusal_category")
     return f"{kind}: {event.get('reason') or event.get('error_kind') or refusal or 'no reason given'}"
 
 
@@ -174,7 +185,7 @@ class Session:
     def __init__(self) -> None:
         self.rows: list[tuple[int, int]] = []
         self.kinds: Counter = Counter()
-        self.source: dict = {}
+        self.source = None
         self.stopped = False
 
     def add(self, row: dict) -> None:
@@ -184,7 +195,7 @@ class Session:
         self.kinds["start-up rows" if of_a_start(event) else kind] += 1
         self.stopped |= kind == "recording_session_stopped"
         if kind == "source_context":
-            self.source = event.get("source") or {}
+            self.source = event.get("source")
 
     def finish(self) -> None:
         self.rows.sort()
@@ -192,7 +203,7 @@ class Session:
         self.start, self.end = min(times), max(times)
         self.seconds = (self.end - self.start) / 1000
         self.pause, self.pause_start = max((after - before, before) for before, after in zip(times, times[1:] or times))
-        self.build = str(self.source.get("app_version") or "unknown build")[:64]  # MDK allows no more either
+        self.build = str(inside(self.source, "app_version") or "unknown build")[:64]  # MDK allows no more either
         self.holes = [(a + 1, b - 1) for a, b in zip((0,) + numbers, numbers) if b > a + 1]
 
     def remarks(self) -> list[str]:
@@ -263,17 +274,18 @@ def overview(files: Files) -> None:
                 latest[source, found] = max(latest[source, found], row["wall_time_ms"])
             if event["type"] == "recorder_health":
                 for name in ("write_failures", "flush_failures", "serialization_failures"):
-                    failures[source][name] = max(failures[source][name], event.get(name) or 0)
+                    count = event.get(name)
+                    failures[source][name] = max(failures[source][name], count if isinstance(count, int) else 0)
             yield row
 
     accounts: dict[str, dict[str, Session]] = defaultdict(dict)
     for (source, name), session in collect(noted()).items():
         accounts[source][name] = session
     abouts = {
-        source: next((run.source for run in reversed(list(own.values())) if run.source), {})
+        source: next((run.source for run in reversed(list(own.values())) if run.source), None)
         for source, own in accounts.items()
     }
-    person = {source: about.get("local_member_ref") or source for source, about in abouts.items()}
+    person = {source: str(inside(about, "local_member_ref") or source) for source, about in abouts.items()}
     people = by_person(person)
     for source, own in accounts.items():
         runs, about = list(own.values()), abouts[source]
@@ -281,8 +293,8 @@ def overview(files: Files) -> None:
         devices = people[person[source]]
         others = (device for device in devices if device != source)
         same = named(others, len(devices) - 1, ", the same person as {}", " and {} more")
-        print(f"account {source}  local_member_ref {about.get('local_member_ref') or 'unknown'}{same}")
-        print(f"  device    {about.get('platform') or 'unknown'} {about.get('hardware_model') or ''}".rstrip())
+        print(f"account {source}  local_member_ref {inside(about, 'local_member_ref') or 'unknown'}{same}")
+        print(f"  device    {inside(about, 'platform') or 'unknown'} {inside(about, 'hardware_model') or ''}".rstrip())
         start, end = (clock(when, "%Y-%m-%d %H:%M:%S") for when in (runs[0].start, max(run.end for run in runs)))
         print(f"  covers    {start} to {end} UTC, {sum(kinds.values())} rows")
         of_build = defaultdict(list)
@@ -351,13 +363,13 @@ def builds(files: Files) -> None:
 
 def state_of_group(event: dict) -> dict:
     """What a row says about its group. group_context counts devices, group_baseline counts accounts."""
-    kind, context = event["type"], event.get("context") or {}
+    kind = event["type"]
     if kind == "group_context":
         return {
-            "epoch": context.get("epoch"),
-            "devices": context.get("member_count"),
-            "admins": context.get("admin_count"),
-            "required components": context.get("required_app_component_count"),
+            "epoch": inside(event, "context", "epoch"),
+            "devices": inside(event, "context", "member_count"),
+            "admins": inside(event, "context", "admin_count"),
+            "required components": inside(event, "context", "required_app_component_count"),
         }
     if kind == "group_baseline":
         return {"epoch": event.get("epoch"), "accounts": event.get("member_count")}
@@ -377,7 +389,7 @@ def list_groups(files: Files, args: argparse.Namespace) -> bool:
         source, group, event = row["source_ref"], row["group_ref"], row["event"]
         person.setdefault(source, source)
         if event["type"] == "source_context":
-            person[source] = (event.get("source") or {}).get("local_member_ref") or source
+            person[source] = str(inside(event, "source", "local_member_ref") or source)
         if group:
             known[group].add(source)
             if matches(row, args):
@@ -462,11 +474,10 @@ def list_rows(files: Files, args: argparse.Namespace) -> bool:
             print(json.dumps(row, separators=(",", ":")))
             continue
         event = dict(row["event"])
-        kind, context = event.pop("type"), event.pop("record_context", None) or {}
-        action = context.get("human_action") or {}
-        if action.get("origin") not in (None, "system"):
-            event.setdefault("action", action.get("action"))
-        event["operation_ref"] = context.get("operation_ref") or event.get("operation_ref")
+        kind, context = event.pop("type"), event.pop("record_context", None)
+        if inside(context, "human_action", "origin") not in (None, "system"):
+            event.setdefault("action", inside(context, "human_action", "action"))
+        event["operation_ref"] = inside(context, "operation_ref") or event.get("operation_ref")
         when = f"{clock(row['wall_time_ms'])}.{row['wall_time_ms'] % 1000:03}"
         print(f"{when} {name_of(row)} group {(row['group_ref'] or '-')[:8]} {kind} {short(event)[1:-1]}".rstrip())
     if 0 < limit < matching:

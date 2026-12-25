@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import shutil
+
 from support import ROOT, RepoTest
 
 FILES = {
@@ -125,6 +127,14 @@ class SyncInstructionsTest(RepoTest):
         self.run_cmd(ROOT / "scripts/sync-skills.sh", cwd=self.tmp)
         self.assertIn("Never wait for", self.claude.read_text())
         self.assertTrue((self.home / ".claude/skills/land-change/SKILL.md").exists())
+
+    def test_the_skill_sync_does_it_even_without_a_skill(self) -> None:
+        repo = self.tmp / "repo"
+        shutil.copytree(ROOT / "scripts", repo / "scripts")
+        shutil.copy(ROOT / "instructions.md", repo)
+        (repo / "skills").mkdir()
+        self.run_cmd(repo / "scripts/sync-skills.sh", cwd=self.tmp)
+        self.assertIn("Never wait for", self.claude.read_text())
 
     def add_private(self, name: str, text: str) -> None:
         self.private.mkdir(parents=True, exist_ok=True)
