@@ -25,12 +25,38 @@ def cargo_toml(candidate: tuple[str, str]) -> str:
     return f'mdk = {{ git = "https://github.com/marmot-protocol/mdk.git", rev = "{candidate[1]}" }}\n'
 
 
-def check(result: str | None = "SUCCESS", hours: float | None = 1, name: str = "Tests", event: str = "pull_request") -> dict:
-    """A check that ended this long ago or, without a result, started then. With no hours it waits for a runner."""
+def check(result: str | None = "SUCCESS", hours: float | None = 1, name: str = "Tests", event: str | None = "pull_request",
+          run: int = 1, workflow: str = "CI") -> dict:
+    """A check that ended this long ago or, without a result, started then. With no hours it waits for a runner.
+
+    `run` counts the runs of the workflow. Without an `event` the check comes from a bot."""
     started = ago(hours) if hours is not None else None
-    suite = {"updatedAt": ago(0), "workflowRun": {"event": event, "workflow": {"name": "CI"}}}
     return {"name": name, "url": f"https://example.com/{name}", "conclusion": result, "startedAt": started,
-            "completedAt": started if result else None, "checkSuite": suite}
+            "completedAt": started if result else None, "of": (event, run, workflow)}
+
+
+def suite(state: str, *checks: dict, event: str | None = "pull_request", run: int = 1, workflow: str = "CI", hours: float = 0) -> dict:
+    """A run of a workflow, or what a bot reports: how it ended or what it does, and when that last changed."""
+    going_on = state in ("QUEUED", "IN_PROGRESS")
+    return {
+        "id": f"suite {workflow} {event} {run}", "updatedAt": ago(hours), "checkRuns": {"nodes": checks},
+        "status": state if going_on else "COMPLETED", "conclusion": None if going_on else state,
+        "workflowRun": {"url": "https://example.com/run", "event": event, "runNumber": run,
+                        "workflow": {"id": workflow, "name": workflow}} if event else None,
+    }
+
+
+def suites(checks: list[dict]) -> list[dict]:
+    """The checks as GitHub keeps them: together with the others of the same run."""
+    runs: dict[tuple, list[dict]] = {}
+    for one in checks:
+        runs.setdefault(one["of"], []).append(one)
+    found = []
+    for (event, run, workflow), jobs in runs.items():
+        state = "SUCCESS" if all(job["conclusion"] for job in jobs) else "IN_PROGRESS"
+        times = [job["completedAt"] or job["startedAt"] or ago(0) for job in jobs]
+        found.append({**suite(state, *jobs, event=event, run=run, workflow=workflow), "updatedAt": max(times)})
+    return found
 
 
 def status(state: str) -> dict:
@@ -51,7 +77,8 @@ def proposal(*checks: dict, moves_to: tuple[str, str] = NEW, commits: tuple = (T
         "oid": "c" * 40,
         "committedDate": ago(pushed),
         "file": {"object": {"text": pin(moves_to)}},
-        "statusCheckRollup": {"contexts": {"nodes": checks}} if checks else None,
+        "status": {"contexts": statuses} if (statuses := [one for one in checks if "context" in one]) else None,
+        "checkSuites": {"nodes": [one for one in checks if "checkRuns" in one] + suites([one for one in checks if "of" in one])},
     }
     return {
         "number": number,
@@ -128,13 +155,41 @@ class PendingBumpTest(RepoTest):
         self.github(proposal(pushed=0, mergeable="CONFLICTING"))
         self.assert_acts("#7 has conflicts")
 
-    def test_a_check_that_ran_again_counts_once(self) -> None:
-        self.github(proposal(check("CANCELLED", hours=2), check()))
-        self.assert_acts("every check passed")
-        self.github(proposal(check(None, hours=None), check("FAILURE")))
+    def test_the_checks_of_a_bot_are_not_those_of_the_repository(self) -> None:
+        self.github(proposal(check("SKIPPED", name="Review", event=None), status("SUCCESS")))
         self.assert_waits("its checks have not finished")
-        self.github(proposal(check("FAILURE", hours=2, event="workflow_dispatch"), check()))
+        self.github(proposal(check("SKIPPED", name="Review", event=None, hours=4)))
+        self.assert_acts("its checks have stalled")
+        self.github(proposal(check(), check("FAILURE", name="Review", event=None)))
+        self.assert_acts("checks failed")
+        self.github(proposal(check(), suite("QUEUED", event=None)))  # an app that never says anything
+        self.assert_acts("every check passed")
+
+    def test_a_check_that_ran_again_counts_once(self) -> None:
+        self.github(proposal(check(run=2), check("CANCELLED"), check("CANCELLED", name="Only in the first run")))
+        self.assert_acts("every check passed")
+        self.github(proposal(check("FAILURE"), check(None, hours=None, run=2)))
+        self.assert_waits("its checks have not finished")
+        self.github(proposal(check("FAILURE", event="workflow_dispatch"), check(run=2)))
         self.assertIn("failed: CI / Tests (workflow_dispatch) https://example.com/Tests", self.pending(code=0))
+        self.github(proposal(check("FAILURE", workflow="Docs"), check(run=2)))
+        self.assertIn("failed: Docs / Tests (pull_request) https://example.com/Tests", self.pending(code=0))
+
+    def test_a_run_counts_from_its_start_to_its_end(self) -> None:
+        by_hand = {"event": "workflow_dispatch"}
+        self.github(proposal(check(), check("FAILURE", **by_hand), suite("QUEUED", **by_hand, run=2)))  # no job yet
+        self.assert_waits("its checks have not finished")
+        self.github(proposal(suite("IN_PROGRESS", check())))  # the job that waits for this one is not listed yet
+        self.assert_waits("its checks have not finished")
+        self.github(proposal(check(hours=4), suite("QUEUED", **by_hand, hours=4)))
+        self.assert_acts("its checks have stalled")
+        self.github(proposal(check(), suite("STARTUP_FAILURE", **by_hand)))
+        self.assertIn("failed: CI (workflow_dispatch) https://example.com/run\nact: checks failed", self.pending(code=0))
+        held = suite("ACTION_REQUIRED")  # until somebody allows it, as for every pull request that a bot opens
+        self.github(proposal(held, pushed=2))
+        self.assert_waits("its checks have not finished")
+        self.github(proposal(held, check(**by_hand)))
+        self.assert_acts("every check passed")
 
     def test_a_bump_that_merges_itself_gets_the_time_to(self) -> None:
         def assert_exit(code: int, hours: float, *commits: dict) -> None:

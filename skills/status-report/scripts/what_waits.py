@@ -4,9 +4,10 @@
 usage: what_waits.py [--repo OWNER/NAME]... [--merged HOURS]
 
 Only reads. Also shows the pull requests of others that wait for your review, the workflow runs that wait
-for an approval you can give, and the pull requests from forks whose checks may not start before somebody
-allows it. Looks at every repository unless --repo names some; for approvals that means the 40 with the
-latest pushes. --merged also lists your pull requests that landed in the last HOURS.
+for an approval you can give, and the pull requests whose checks may not start before somebody allows it,
+because a new contributor or a workflow opened them. Looks at every repository unless --repo names some; for
+approvals that means the 40 with the latest pushes. --merged also lists your pull requests that landed in the
+last HOURS.
 Exits 1 if GitHub did not answer in full.
 """
 
@@ -129,11 +130,11 @@ def approvals(repo: dict, now: datetime) -> tuple[list[str], str]:
             # so only the current commits count.
             held = {run["head_sha"]: run["created_at"] for run in entries(f"{runs}?per_page=100&status=action_required", "workflow_runs")}
             prs = entries(f"repos/{name}/pulls?per_page=100") if held else []
-            if forks := [pr for pr in prs if pr["head"]["sha"] in held and not pr["draft"]]:
-                longest = ago(min(held[pr["head"]["sha"]] for pr in forks), now)
+            if stopped := [pr for pr in prs if pr["head"]["sha"] in held and not pr["draft"]]:
+                longest = ago(min(held[pr["head"]["sha"]] for pr in stopped), now)
                 found.append(
-                    f"  https://github.com/{name}/pulls  Pull requests from forks whose checks may not start yet: {len(forks)}\n"
-                    f"      {', '.join('#%s' % pr['number'] for pr in forks)}, for up to {longest}"
+                    f"  https://github.com/{name}/pulls  Pull requests whose checks may not start yet: {len(stopped)}\n"
+                    f"      {', '.join('#%s' % pr['number'] for pr in stopped)}, for up to {longest}"
                 )
     except CannotTell as error:
         return found, f"not all approvals from {name}: {error}"

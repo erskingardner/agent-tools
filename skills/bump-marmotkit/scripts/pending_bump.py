@@ -81,11 +81,13 @@ query($owner: String!, $name: String!, $pin: String!, $branches: String!) {
         commits(last: 50) { nodes { commit { message author { name user { login } } } } }
         head: commits(last: 1) { nodes { commit { oid committedDate
           file(path: $pin) { object { ... on Blob { text } } }
-          statusCheckRollup { contexts(first: 100) { nodes {
-            ... on CheckRun { name url conclusion startedAt completedAt
-              checkSuite { updatedAt workflowRun { event workflow { name } } } }
-            ... on StatusContext { context url: targetUrl state createdAt }
-          } } }
+          status { contexts { context url: targetUrl state createdAt } }
+          checkSuites(last: 30) { nodes { id status conclusion updatedAt
+            workflowRun { url event runNumber workflow { id name } }
+            checkRuns(first: 100, filterBy: {checkType: LATEST}) { nodes {
+              name url conclusion startedAt completedAt
+            } }
+          } }
         } } }
       } }
     } }
@@ -225,7 +227,7 @@ def on_the_proposal(pr: dict, repo: Repo, now: float) -> tuple[str, str]:
     still_for = now - max([when(commit["committedDate"]), *(check.moved for check in checks)])
     if pr["mergeable"] == "CONFLICTING":
         return "act", f"#{pr['number']} has conflicts"
-    if not checks or "running" in outcomes:
+    if not any(check.of_workflow for check in checks) or "running" in outcomes:
         if still_for < CHECKS_STALL:
             return "wait", "its checks have not finished"
         return "act", "its checks have stalled"
@@ -241,33 +243,45 @@ class Check(NamedTuple):
     outcome: str  # "passed", "failed" or "running"
     moved: float  # when it last started or ended
     url: str
+    of_workflow: bool  # not of a bot that only reviews
 
 
 def checks_on(commit: dict) -> list[Check]:
-    """The checks on a commit, each with its newest result.
+    """The checks on a commit.
 
+    They come from the check suites, because the summary that GitHub shows on a pull
+    request (statusCheckRollup) leaves out workflows that were started by hand.
     A workflow that ran again for the same event replaces its earlier run. Runs for
-    different events, such as a push and a start by hand, count side by side."""
-    newest: dict[str, tuple[float, Check]] = {}
-    for node in (commit["statusCheckRollup"] or {"contexts": {"nodes": []}})["contexts"]["nodes"]:
-        if "context" in node:
-            name, result, started, moved = node["context"], node["state"], node["createdAt"], node["createdAt"]
-        else:
-            name, result, started = node["name"], node["conclusion"], node["startedAt"]
-            moved = node["completedAt"] or started or node["checkSuite"]["updatedAt"]
-            run = node["checkSuite"]["workflowRun"]
-            if run:
-                name = f"{run['workflow']['name']} / {name} ({run['event']})"
-        if result in (None, "PENDING", "EXPECTED"):
-            outcome = "running"
-            order = when(started) if started else float("inf")  # one that waits for a runner is the newest
-        else:
-            outcome = "passed" if result in ("SUCCESS", "NEUTRAL", "SKIPPED") else "failed"
-            order = when(started or moved)
-        check = Check(name, outcome, when(moved), node["url"] or "")
-        if name not in newest or newest[name][0] <= order:
-            newest[name] = (order, check)
-    return [check for _, check in sorted(newest.values(), key=lambda pair: pair[1].name)]
+    different events, such as a push and a start by hand, count side by side.
+    A run is a check of its own while it goes on, because it does not list the jobs
+    that wait for others, and also if it ended without a job. One that is held until
+    somebody allows it (ACTION_REQUIRED) is none."""
+    checks = [
+        Check(one["context"], outcome(one["state"]), when(one["createdAt"]), one["url"] or "", False)
+        for one in (commit["status"] or {"contexts": []})["contexts"]
+    ]
+    suites: dict[object, dict] = {}
+    for suite in commit["checkSuites"]["nodes"]:
+        run = suite["workflowRun"]
+        key = (run["workflow"]["id"], run["event"]) if run else suite["id"]
+        if key not in suites or suites[key]["workflowRun"]["runNumber"] < run["runNumber"]:
+            suites[key] = suite
+    for suite in suites.values():
+        run, going_on = suite["workflowRun"], suite["status"] != "COMPLETED"
+        if run and (going_on or not suite["checkRuns"]["nodes"]) and suite["conclusion"] != "ACTION_REQUIRED":
+            result = outcome(None if going_on else suite["conclusion"])
+            checks.append(Check(f"{run['workflow']['name']} ({run['event']})", result, when(suite["updatedAt"]), run["url"], True))
+        for one in suite["checkRuns"]["nodes"]:
+            name = f"{run['workflow']['name']} / {one['name']} ({run['event']})" if run else one["name"]
+            moved = when(one["completedAt"] or one["startedAt"] or suite["updatedAt"])
+            checks.append(Check(name, outcome(one["conclusion"]), moved, one["url"], bool(run)))
+    return sorted(checks)
+
+
+def outcome(result: str | None) -> str:
+    if result in (None, "PENDING", "EXPECTED"):
+        return "running"
+    return "passed" if result in ("SUCCESS", "NEUTRAL", "SKIPPED") else "failed"
 
 
 def when(stamp: str) -> float:

@@ -41,9 +41,9 @@ What you last saw is out of date. Look again, at everything at once:
 - **GitHub.** `scripts/what_waits.py` in this skill's folder shows the user's open
   pull requests with what each one waits for and for how long, the pull requests
   that wait for their review, the runs that wait for their approval, and the pull
-  requests from forks whose checks nobody has allowed to start. `--repo
-  <owner/name>` narrows it down. `--merged 24` adds which of their pull requests
-  landed in the last 24 hours. If it ends with 1, something is missing: say so.
+  requests whose checks nobody has allowed to start. `--repo <owner/name>`
+  narrows it down. `--merged 24` adds which of their pull requests landed in the
+  last 24 hours. If it ends with 1, something is missing: say so.
 - **Sessions.** In T3 Code, `t3_thread_list` with `settled: false` and `snoozed:
   false`. For everything, add `allProjects`, and ask on this machine and on each
   one in `t3_environment_links`. For this thread, take the entries whose
@@ -105,8 +105,8 @@ answers a question of that session, pass the answer on to it (`t3_thread_send`).
 - Aim for 15 lines, or 25 for everything. Shorten "Landed" first: when it is much,
   give a number for each repository and name the two or three that matter. Then
   shorten "Running". Never drop anything that needs the user.
-- Pull requests from forks are one point for each repository: say how many wait,
-  and offer to triage them (`pr-triage`).
+- Pull requests whose checks nobody has allowed to start are one point for each
+  repository: say how many wait, and offer to triage them (`pr-triage`).
 - Give an end time only if you know how long such a step took before.
 - Leave out pull requests that wait for the maintainers of somebody else's
   repository. For one of the user's own without a commit for a month, ask once
