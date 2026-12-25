@@ -42,6 +42,15 @@ def run(start: str, end: str, build: str = "1.0+7", session: str = RUN, account:
     ]
 
 
+def damaged(whole: object):
+    """The same with something odd in one place, for every place in it."""
+    yield from (None, True, 10**30, float("inf"), "x", [], [[]], {"x": 1})
+    if isinstance(whole, dict):
+        yield from ({**whole, name: odd} for name, part in whole.items() for odd in damaged(part))
+    if isinstance(whole, list):
+        yield from ([odd] for odd in damaged(whole[0]))
+
+
 class DeviceAuditTest(RepoTest):
     def setUp(self) -> None:
         super().setUp()
@@ -204,6 +213,22 @@ class DeviceAuditTest(RepoTest):
         text = self.ask("overview", self.file("a", *damaged, "[" * 1_000_000, *run("07:00:00", "07:00:01")))
         self.assertIn("UTC, 3 rows", text)
         self.assertIn("rows: a (9 lines)\n", text)
+
+    def test_whatever_stands_in_a_field_the_other_rows_are_read(self) -> None:
+        rows = [odd for good in (
+            row(4, "07:00:00", "source_context", source={"app_version": "1.0+7", "platform": "ios", "local_member_ref": "0a" * 16}),
+            row(4, "07:00:00", "recorder_health", write_failures=1),
+            row(4, "07:00:00", "send_refused", refusals=[{"refusal_category": "stale"}]),
+            row(4, "07:00:00", "group_context", group=GROUP, context={"epoch": "1", "member_count": 2}),
+            row(4, "07:00:00", "human_action", record_context={"human_action": {"origin": "user", "action": "send"}}),
+        ) for odd in damaged(good)]
+        for number, odd in enumerate(rows):  # each from another device, so that none hides another
+            if isinstance(odd, dict) and odd.get("source_ref") == PHONE:
+                odd["source_ref"] = f"{number:032x}"
+        file = self.file("a", *rows, row(4, "07:00:00", "sync_drain", MAC, group=GROUP))
+        for command in ("overview", "builds", "groups", "sessions", "rows"):
+            with self.subTest(command):
+                self.assertIn(MAC[:8], self.ask(command, file, *(("--limit", 0) if command == "rows" else ())))
 
     def test_an_endless_line_in_an_archive_does_not_fill_the_memory(self) -> None:
         export = self.zip("x.zip", audit=run("07:00:00", "07:00:01"))
