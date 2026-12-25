@@ -159,11 +159,11 @@ EOF
       echo "no numes/*:free model from numes run opencode models" >&2
       exit 1
     fi
-    for model in $models; do
+    while IFS= read -r candidate; do
       # The reasoning level is the #variant (checked 2026-11-20): GLM 5.3 Flash
       # has only low and high, and DeepSeek V4.1 Flash hung on medium while high
       # answered.
-      model="$model#high"
+      model="$candidate#high"
       echo "=== $model" >> "$out_dir/opencode.log"
       rc=0
       (cd "$checkout" && numes run opencode run --standalone --agent review \
@@ -174,7 +174,7 @@ EOF
         break
       fi
       echo "=== $model failed (exit $rc or no VERDICT line)" >> "$out_dir/opencode.log"
-    done
+    done <<< "$models"
     ;;
 
   *)

@@ -444,16 +444,15 @@ class DeviceAuditTest(RepoTest):
         self.assertEqual(self.ask("rows", "--limit", "0", export).count("sync_drain"), 5)
 
     def test_two_hundred_rows_are_shown_but_json_has_all(self) -> None:
-        export = self.file("a", *(row(n, "07:00:00", "sync_drain", message_ref="ab" * 32) for n in range(1, 206)))
+        written = [row(n, "07:00:00", "sync_drain", message_ref="ab" * 32) for n in range(1, 206)]
+        export = self.file("a", *written)
         text = self.ask("rows", export)
         self.assertEqual(text.count("sync_drain"), 200)
         self.assertIn("5 more rows match", text)
-        rows = [json.loads(line) for line in self.ask("rows", "--json", export).splitlines()]
-        self.assertEqual([one["seq"] for one in rows], list(range(1, 206)))
-        self.assertEqual((rows[0]["wall_time_ms"], rows[0]["event"]["message_ref"]), (at("07:00:00"), "ab" * 32))
+        self.assertEqual([json.loads(line) for line in self.ask("rows", "--json", export).splitlines()], written)
         self.assertEqual(self.ask("rows", "--limit", "0", export).count("sync_drain"), 205)
         first, note = self.ask("rows", "--json", "--limit", "1", export).splitlines()
-        self.assertEqual((json.loads(first)["seq"], note[:22]), (1, "204 more rows match: n"))
+        self.assertEqual((json.loads(first), note[:22]), (written[0], "204 more rows match: n"))
 
     def test_a_reader_may_stop_early(self) -> None:
         export = self.file("a", *(row(n, "07:00:00", "sync_drain", message_ref="ab" * 32) for n in range(1, 5000)))
@@ -468,6 +467,7 @@ class DeviceAuditTest(RepoTest):
         for value, field in (
             ("e88b59057994eb345e54fba5bf20c87227010c7bb362dbed5bb292a780cdc4aa", "group_ref"),
             ("0d18a440cc8dbffcf0c801b38038f27d03233c7189e802c25be9fbf513a9bcd2", "outer_event_ref"),
+            ("d211a69516cf7893cf4866f8c5b12f32ebfb2b602d2a615778df5bccad6e9ef9", "message_ref"),
             ("9eb8f6f60ce663616720f94a34aae5c8ce3f6c0b36461aa0206aed3a06972a8c", "member_ref"),
             ("8e66aded45480108db05bdf8af61c8d8", "local_member_ref"),
             ("569e0a73efd1615ef4bb1ed3eefce4d0af06ebccfd3cb5f47114ba6a9ece2d1f", "nostr_event_diagnostic_ref"),

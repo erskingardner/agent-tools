@@ -118,16 +118,21 @@ class ReviewLocalTest(RepoTest):
         self.commit(self.repo, {"app.txt": "two\n"})
         self.fake_cli("numes", f"""case "$*" in
             "run opencode models") cat "{self.tmp}/models" ;;
-            *" numes/b/limited:free#high "*) echo "Out of usage" ;;
+            *" numes/b/out of * usage:free#high "*) echo "Out of usage" ;;
             *" numes/c/works:free#high "*) echo "VERDICT: merge" ;;
             esac""")
-        (self.tmp / "models").write_text("numes/a/paid\nother/a:free\nnumes/b/limited:free\nnumes/c/works:free\nnumes/d/unused:free\n")
+        (self.tmp / "models").write_text("numes/a/paid\nother/a:free\nnumes/b/out of * usage:free\nnumes/c/works:free\nnumes/d/unused:free\n")
         round_ = self.prepare("opencode", "--round", 1)
         self.launch("opencode", round_)
         self.check("opencode", round_)
         review, log = ((round_["OUT_DIR"] / f"opencode.{kind}").read_text() for kind in ("md", "log"))
         self.assertEqual(review, "Reviewer: opencode seat, model `c/works:free#high`, general\n\nVERDICT: merge\n")
-        self.assertEqual(log, "=== b/limited:free#high\n=== b/limited:free#high failed (exit 0 or no VERDICT line)\n=== c/works:free#high\n")
+        self.assertEqual(log, "=== b/out of * usage:free#high\n=== b/out of * usage:free#high failed (exit 0 or no VERDICT line)\n=== c/works:free#high\n")
+        (self.tmp / "models").write_text("numes/b/out of * usage:free\n")
+        round_ = self.prepare("opencode", "--round", 1)
+        self.launch("opencode", round_)
+        self.assertIn("model `b/out of * usage:free#high`, general\n", (round_["OUT_DIR"] / "opencode.md").read_text())
+        self.check("opencode", round_, code=1)
         (self.tmp / "models").write_text("numes/a/paid\n")
         self.launch("opencode", self.prepare("opencode", "--round", 1), code=1)
 
