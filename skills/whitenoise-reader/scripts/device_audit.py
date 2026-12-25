@@ -471,7 +471,8 @@ def list_rows(files: Files, args: argparse.Namespace) -> bool:
     limit = args.limit if args.limit is not None else 0 if args.json else 200
     for row in heapq.nsmallest(limit, chosen(), place) if limit > 0 else sorted(chosen(), key=place):
         if args.json:
-            print(json.dumps(row, separators=(",", ":")))
+            as_written = {name: str(row[name]) for name in ("seq", "wall_time_ms")}
+            print(json.dumps({**row, **as_written}, separators=(",", ":")))
             continue
         event = dict(row["event"])
         kind, context = event.pop("type"), event.pop("record_context", None)
@@ -522,6 +523,10 @@ def references(value: str) -> list[tuple[str, str]]:
     member = hashlib.sha256(b"marmot-audit-member-ref/v1" + data).hexdigest()[:32]
     group = [(reference(REF, "group", data), "group_ref of this MLS group ID")]
     event = [
+        (
+            reference(REF, "engine_message", data),
+            "message_ref, commit_ref, origin_commit_ref, basis_commit_ref, invalidated_message_ref of this event",
+        ),
         (reference(REF, "nostr_event", data), "outer_event_ref, key_package_event_ref of this event"),
         (reference(diagnostic, "nostr_event_id", text), "nostr_event_diagnostic_ref of this event"),
         (reference(diagnostic, "gift_wrap_event_id", text), "gift_wrap_event_diagnostic_ref of this event"),

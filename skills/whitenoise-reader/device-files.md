@@ -39,9 +39,9 @@ Settle this with `overview` before you look for a cause:
 
 - **Build.** Is the fix or the MDK version in question in a build that these
   files show, and did that build run long enough? Ten minutes of the new build
-  prove nothing. The rows do not name the MDK version (`mdk_revision` is
-  empty): the app repository at the commit of the build does, and `ship-app`
-  looks it up.
+  prove nothing. The MDK version is in `producer.mdk_revision` (`rows --json`)
+  only if the build set it. Where that is empty, the app repository at the
+  commit of the build names it, and `ship-app` looks it up.
 - **Account.** An export holds every account of the device, each under its own
   `source_ref`. `refs <npub>` prints the `local_member_ref` that belongs to a
   person, and `overview` says when two devices belong to the same one.
@@ -69,8 +69,11 @@ worth a look, but none of them has to be the cause.
   rows do not say whether the app was on screen, nor whether it was suspended
   during a pause.
 - `operation_ref`, `op_id`, `receive_id`, `attempt_id` and `update_id` link
-  rows within one session only. Between sessions and devices use `group_ref`,
-  `message_ref`, `outer_event_ref` and `endpoint_ref`.
+  rows within one session. The same `operation_ref` in two sessions proves
+  nothing: most only count up from the start of the session. The sending of an
+  app message (`send_*`, `publish_*`) does keep its own after a restart.
+  Between sessions and devices use `group_ref`, `message_ref`,
+  `outer_event_ref` and `endpoint_ref`.
 - Every start writes some rows about each group. The script counts them as
   "start-up rows". They are no activity of the group, but with many groups each
   start is work.

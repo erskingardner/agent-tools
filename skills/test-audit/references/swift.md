@@ -119,8 +119,9 @@ xcrun xcresulttool get test-results tests \
 
 Leave out `-testPlan` if the scheme has none, and set
 `-parallel-testing-enabled` as CI does: some tests fail only beside others.
-Take the times from a second run with `test-without-building`,
-`-parallel-testing-enabled NO` and a result bundle of its own.
+If they ran side by side, take the times from a second run with
+`test-without-building`, `-parallel-testing-enabled NO` and a result bundle of
+its own.
 
 Each `Test Case` node has a `nodeIdentifier`, a `result` and
 `durationInSeconds`. A build unit is a test bundle with its host app.
