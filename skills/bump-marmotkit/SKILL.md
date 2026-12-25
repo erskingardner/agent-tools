@@ -135,8 +135,9 @@ passes too. If the machine is already loaded above 1.5 per core, leave the
 heavy builds to CI and say so.
 
 Get your repair reviewed with `review-local`. One round is enough here, unless
-it leads to a large fix. Commit signed, and push everything in one go: the
-runners are few, and every push starts the full checks again.
+it leads to a large fix or repositories.md wants both verdicts on the head.
+Commit signed, and push everything in one go: the runners are few, and every
+push starts the full checks again.
 
 Then wait for the checks, and sort what fails now as in step 3. One failure
 often hides the next.
@@ -151,8 +152,8 @@ true:
 - no regression and no decision from step 3 is open, even if a rerun came out
   green;
 - the impact is `none` or `patch` and there are only the workflow's own commits
-  on the branch, or the repository's rules let you merge more than that, or the
-  user told you to merge.
+  on the branch, or the repository's part of [repositories.md](repositories.md),
+  its own rules or the user let you merge more than that.
 
 In every other case it waits for a person. Say on the pull request, in a few
 lines, what changed for the app, what you repaired, and the one question that
