@@ -255,18 +255,19 @@ retry-loop a test to get a change through.
 ### When somebody comments
 
 Treat a comment like a reviewer's finding: check its premise, fix what is right,
-and redo steps 2 and 3 for the fix. Then answer each person's thread, with the
-commit that fixed it or with why you did not follow it. A comment that asks for
-more than the change is for goes to the user.
+redo steps 2 and 3 for the fix, and push it. Then answer each person's thread,
+with the commit that fixed it or with why you did not follow it. A comment that
+asks for more than the change is for goes to the user.
 
 `gh pr view <pr> --comments` leaves out the threads on lines of the diff. List
 the open ones, and answer with the `databaseId` of a thread's first comment:
 
 ```sh
-gh api graphql -F owner='{owner}' -F repo='{repo}' -F n=<pr> -f query='
-query($owner: String!, $repo: String!, $n: Int!) {
-  repository(owner: $owner, name: $repo) { pullRequest(number: $n) { reviewThreads(first: 100) { nodes {
-    isResolved path line comments(first: 50) { nodes { databaseId author { login } body } } } } } }
+gh api graphql --paginate -F owner='{owner}' -F repo='{repo}' -F n=<pr> -f query='
+query($owner: String!, $repo: String!, $n: Int!, $endCursor: String) {
+  repository(owner: $owner, name: $repo) { pullRequest(number: $n) {
+    reviewThreads(first: 100, after: $endCursor) { pageInfo { hasNextPage endCursor } nodes {
+      isResolved path line comments(first: 50) { nodes { databaseId author { login } body } } } } } }
 }' -q '.data.repository.pullRequest.reviewThreads.nodes[] | select(.isResolved | not)'
 gh api 'repos/{owner}/{repo}/pulls/<pr>/comments/<databaseId>/replies' -f body="<answer>"
 ```
