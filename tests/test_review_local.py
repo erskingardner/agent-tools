@@ -114,6 +114,23 @@ class ReviewLocalTest(RepoTest):
             self.assertIn(f"--effort {claude_effort}", (round_["OUT_DIR"] / "claude.log").read_text())
             self.assertTrue((round_["OUT_DIR"] / "codex.md").read_text().startswith("Reviewer: codex seat, model `"))
 
+    def test_the_fallback_seat_tries_the_free_models_that_there_are(self) -> None:
+        self.commit(self.repo, {"app.txt": "two\n"})
+        self.fake_cli("numes", f"""case "$*" in
+            "run opencode models") cat "{self.tmp}/models" ;;
+            *" numes/b/limited:free#high "*) echo "Out of usage" ;;
+            *" numes/c/works:free#high "*) echo "VERDICT: merge" ;;
+            esac""")
+        (self.tmp / "models").write_text("numes/a/paid\nother/a:free\nnumes/b/limited:free\nnumes/c/works:free\nnumes/d/unused:free\n")
+        round_ = self.prepare("opencode", "--round", 1)
+        self.launch("opencode", round_)
+        self.check("opencode", round_)
+        review, log = ((round_["OUT_DIR"] / f"opencode.{kind}").read_text() for kind in ("md", "log"))
+        self.assertEqual(review, "Reviewer: opencode seat, model `c/works:free#high`, general\n\nVERDICT: merge\n")
+        self.assertEqual(log, "=== b/limited:free#high\n=== b/limited:free#high failed (exit 0 or no VERDICT line)\n=== c/works:free#high\n")
+        (self.tmp / "models").write_text("numes/a/paid\n")
+        self.launch("opencode", self.prepare("opencode", "--round", 1), code=1)
+
     def test_a_failed_cli_fails_its_seat_even_with_a_verdict(self) -> None:
         self.commit(self.repo, {"app.txt": "two\n"})
         self.fake_cli("claude", 'echo "VERDICT: merge"; exit 7')
