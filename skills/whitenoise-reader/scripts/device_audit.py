@@ -45,6 +45,8 @@ import zlib
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from fnmatch import fnmatchcase
+from functools import lru_cache
+from itertools import islice
 from pathlib import Path
 
 SCHEMA = "marmot-forensics-audit/v5"
@@ -54,6 +56,7 @@ PROBLEM = re.compile(r"_(error|failure|failed|loss|not_started|paused|quarantine
 BECH32 = "qpzry9x8gf2tvdw0s3jn54khce6mua7l"
 LONGEST_LINE = 1 << 20  # MDK writes rows of up to 64 KiB
 MOST_BYTES = 1 << 30  # a device keeps 256 MiB per account, unless its user chose otherwise
+MOST_CELLS = 10_000  # nobody reads a larger table
 
 
 def lines(path: Path):
@@ -87,7 +90,8 @@ def audit_row(line: bytes) -> dict | None:
         if row["schema_version"] != SCHEMA:
             return None
         row["seq"], row["wall_time_ms"] = int(row["seq"]), int(row["wall_time_ms"])
-        texts = row["source_ref"], row["session_id"], row["event"]["type"], row["group_ref"] or ""
+        group = row["group_ref"]
+        texts = row["source_ref"], row["session_id"], row["event"]["type"], "" if group is None else group
     except (ValueError, TypeError, KeyError, RecursionError):
         return None
     return row if all(isinstance(text, str) for text in texts) else None
@@ -105,10 +109,11 @@ class Files:
         self.rows = self.twice = 0
         self.read: dict[Path, int] = {}
         self.others: Counter = Counter()
-        self.disputed: list[str] = []
+        self.disputed: dict[str, None] = {}
 
     def __iter__(self):
-        seen: dict[tuple[str, str], dict[int, list[int]]] = defaultdict(dict)
+        seen: dict[tuple[str, str], set[int]] = defaultdict(set)
+        versions: set[int] = set()
         size = 0
         for path in self.paths:
             self.read.setdefault(path, 0)
@@ -122,14 +127,15 @@ class Files:
                 if row is None:
                     self.others[name] += 1
                     continue
-                versions = seen[row["source_ref"], row["session_id"]].setdefault(row["seq"], [])
                 version = hash(json.dumps(row, sort_keys=True))
                 if version in versions:
                     self.twice += 1
                     continue
-                if versions:
-                    self.disputed.append(name_of(row))
-                versions.append(version)
+                versions.add(version)
+                numbers = seen[row["source_ref"], row["session_id"]]
+                if row["seq"] in numbers:
+                    self.disputed[name_of(row)] = None
+                numbers.add(row["seq"])
                 self.rows += 1
                 self.read[path] += 1
                 yield row
@@ -137,7 +143,7 @@ class Files:
     def report(self) -> None:
         if self.twice:
             print(f"{self.twice} rows are in more than one file and count once", file=sys.stderr)
-        if disputed := list(dict.fromkeys(self.disputed)):
+        if disputed := list(self.disputed):
             more = f" and {len(disputed) - 8} more" if len(disputed) > 8 else ""
             print(f"files disagree about a row, every version counts: {', '.join(disputed[:8])}{more}", file=sys.stderr)
         if self.others:
@@ -186,7 +192,7 @@ class Session:
         self.start, self.end = min(times), max(times)
         self.seconds = (self.end - self.start) / 1000
         self.pause, self.pause_start = max((after - before, before) for before, after in zip(times, times[1:] or times))
-        self.build = self.source.get("app_version") or "unknown build"
+        self.build = str(self.source.get("app_version") or "unknown build")[:64]  # MDK allows no more either
         self.holes = [(a + 1, b - 1) for a, b in zip((0,) + numbers, numbers) if b > a + 1]
 
     def remarks(self) -> list[str]:
@@ -221,9 +227,24 @@ def most(kinds: Counter, count: int | None = None) -> str:
     return ", ".join(f"{kind} {number}" for kind, number in kinds.most_common(count))
 
 
-def others(person: dict[str, str], source: str) -> list[str]:
-    """The other accounts of the same person: the same Nostr account on another device."""
-    return [other for other in person if other != source and person[other] == person.get(source)]
+def total(counters) -> Counter:
+    whole: Counter = Counter()
+    for counter in counters:
+        whole.update(counter)
+    return whole
+
+
+def by_person(person: dict[str, str]) -> dict[str, list[str]]:
+    """The accounts of each person: the same Nostr account on several devices."""
+    accounts = defaultdict(list)
+    for source, who in person.items():
+        accounts[who].append(source)
+    return accounts
+
+
+def named(accounts, count: int, form: str, rest: str) -> str:
+    """The first five of these accounts, and how many of the `count` are left."""
+    return "".join(form.format(account[:8]) for account in islice(accounts, 5)) + (rest.format(count - 5) if count > 5 else "")
 
 
 def overview(files: Files) -> None:
@@ -253,19 +274,23 @@ def overview(files: Files) -> None:
         for source, own in accounts.items()
     }
     person = {source: about.get("local_member_ref") or source for source, about in abouts.items()}
+    people = by_person(person)
     for source, own in accounts.items():
         runs, about = list(own.values()), abouts[source]
-        kinds = sum((run.kinds for run in runs), Counter())
-        same = "".join(f", the same person as {other[:8]}" for other in others(person, source))
+        kinds = total(run.kinds for run in runs)
+        devices = people[person[source]]
+        others = (device for device in devices if device != source)
+        same = named(others, len(devices) - 1, ", the same person as {}", " and {} more")
         print(f"account {source}  local_member_ref {about.get('local_member_ref') or 'unknown'}{same}")
         print(f"  device    {about.get('platform') or 'unknown'} {about.get('hardware_model') or ''}".rstrip())
         start, end = (clock(when, "%Y-%m-%d %H:%M:%S") for when in (runs[0].start, max(run.end for run in runs)))
         print(f"  covers    {start} to {end} UTC, {sum(kinds.values())} rows")
-        for build in dict.fromkeys(run.build for run in runs):
-            its = [run for run in runs if run.build == build]
+        of_build = defaultdict(list)
+        for run in runs:
+            of_build[run.build].append(run)
+        for build, its in of_build.items():
             period = f"{clock(its[0].start)} to {clock(max(run.end for run in its))}"
-            total = length(sum(run.seconds for run in its))
-            print(f"  build     {build}: {period}, sessions {len(its)}, {total} in all")
+            print(f"  build     {build}: {period}, sessions {len(its)}, {length(sum(run.seconds for run in its))} in all")
         brief, middle = sum(run.seconds < 30 for run in runs), sum(30 <= run.seconds < 300 for run in runs)
         print(f"  sessions  {brief} under 30 s, {middle} under 5 min, {len(runs) - brief - middle} longer")
         print(f"  groups    {len(groups[source])} appear in rows")
@@ -305,16 +330,20 @@ def builds(files: Files) -> None:
         accounts[source][session.build].append(session)
     for source, own in accounts.items():
         minutes = [sum(run.seconds for run in runs) / 60 for runs in own.values()]
-        kinds = [sum((run.kinds for run in runs), Counter()) for runs in own.values()]
+        kinds = [total(run.kinds for run in runs) for runs in own.values()]
+        whole = total(kinds)
 
         def line(name: str, cells) -> None:
             print(f"  {name:<30}", *(f"{cell:>{max(16, len(build))}}" for cell, build in zip(cells, own)))
 
         print(f"account {source}")
+        if len(own) * len(whole) > MOST_CELLS:
+            print(f"  {len(own)} builds and {len(whole)} kinds are too many for a table, so name fewer files\n")
+            continue
         line("rows (per minute)", own)
         line("sessions", map(len, own.values()))
         line("minutes in sessions", (f"{time:.1f}" for time in minutes))
-        for kind, _ in sum(kinds, Counter()).most_common():
+        for kind, _ in whole.most_common():
             rates = (f" ({its[kind] / time:.1f})" if time else "" for its, time in zip(kinds, minutes))
             line(kind, (f"{its[kind]}{rate}" for its, rate in zip(kinds, rates)))
         print()
@@ -346,12 +375,23 @@ def list_groups(files: Files, args: argparse.Namespace) -> bool:
     said: dict[tuple[str, str], list[tuple]] = defaultdict(list)
     for row in files:
         source, group, event = row["source_ref"], row["group_ref"], row["event"]
+        person.setdefault(source, source)
         if event["type"] == "source_context":
             person[source] = (event.get("source") or {}).get("local_member_ref") or source
         if group:
             known[group].add(source)
             if matches(row, args):
                 said[group, source].append((row["wall_time_ms"], row["seq"], of_a_start(event), state_of_group(event)))
+    people = by_person(person)
+    knowing = Counter((group, person[source]) for group, sources in known.items() for source in sources)
+
+    @lru_cache(None)
+    def lacking(group: str, who: str) -> str:
+        """The devices of this person that have no row about the group."""
+        others = (device for device in people[who] if device not in known[group])
+        count = len(people[who]) - knowing[group, who]
+        return named(others, count, "  [{}, the same person, has no row about it]", "  [and {} more]")
+
     for (group, source), found in sorted(said.items()):
         found.sort(key=lambda one: one[:2])
         latest: dict = dict.fromkeys(("devices", "accounts", "admins", "required components"))
@@ -365,11 +405,7 @@ def list_groups(files: Files, args: argparse.Namespace) -> bool:
         active = sum(not start for _, _, start, _ in found)
         print(
             f"{group[:8]} {source[:8]}  epoch {epoch}, {state}{size}, {active} rows, last {clock(found[-1][0])}"
-            + "".join(
-                f"  [{other[:8]}, the same person, has no row about it]"
-                for other in others(person, source)
-                if other not in known[group]
-            )
+            + lacking(group, person[source])
         )
     return bool(said)
 

@@ -7,6 +7,7 @@ import os
 import subprocess
 import sys
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -91,6 +92,17 @@ class DeviceAuditTest(RepoTest):
         self.assertRegex(text, rf"rows from\n +3  {phone}\n +2  {mac}\n")
         unknown = self.file("unknown", row(4, "07:00:00", "sync_drain"), row(4, "07:00:00", "sync_drain", MAC))
         self.assertNotIn("the same person", self.ask("overview", unknown))
+
+    def test_at_most_five_other_devices_are_named_and_the_rest_counted(self) -> None:
+        devices = [f"{n:08x}" * 4 for n in range(1, 8)]
+        rows = [one for device in devices for one in run("07:00:00", "07:00:01", account=device)]
+        known = row(4, "07:00:00", "sync_drain", devices[0], group=GROUP)
+        named = [f", the same person as {device[:8]}" for device in devices[1:]]
+        self.assertIn(f"{'0a' * 16}{''.join(named[:5])} and 1 more\n", self.ask("overview", self.file("seven", *rows)))
+        self.assertIn(f"{'0a' * 16}{''.join(named[:5])}\n", self.ask("overview", self.file("six", *rows[:-3])))
+        named = [f"  [{device[:8]}, the same person, has no row about it]" for device in devices[1:]]
+        self.assertIn(f"07:00:00{''.join(named[:5])}  [and 1 more]\n", self.ask("groups", self.file("seven", *rows, known)))
+        self.assertIn(f"07:00:00{''.join(named[:5])}\n", self.ask("groups", self.file("six", *rows[:-3], known)))
 
     def test_overview_gathers_the_rows_that_report_a_problem(self) -> None:
         text = self.ask("overview", self.file(
@@ -187,10 +199,11 @@ class DeviceAuditTest(RepoTest):
 
     def test_a_damaged_row_does_not_stop_the_others(self) -> None:
         good = row(4, "07:00:00", "sync_drain")
-        damaged = {**good, "source_ref": None}, {**good, "session_id": {}}, {**good, "group_ref": 7}, {**good, "event": {"type": 5}}
+        damaged = [{**good, "source_ref": None}, {**good, "session_id": {}}, {**good, "event": {"type": 5}}]
+        damaged += [{**good, "group_ref": wrong} for wrong in (7, 0, False, [], {})]
         text = self.ask("overview", self.file("a", *damaged, "[" * 1_000_000, *run("07:00:00", "07:00:01")))
         self.assertIn("UTC, 3 rows", text)
-        self.assertIn("rows: a (5 lines)\n", text)
+        self.assertIn("rows: a (9 lines)\n", text)
 
     def test_an_endless_line_in_an_archive_does_not_fill_the_memory(self) -> None:
         export = self.zip("x.zip", audit=run("07:00:00", "07:00:01"))
@@ -203,6 +216,42 @@ class DeviceAuditTest(RepoTest):
             process.returncode = os.waitstatus_to_exitcode(status)
         self.assertIn("UTC, 3 rows", text)
         self.assertLess(used.ru_maxrss * (1 if sys.platform == "darwin" else 1024), 128 << 20)
+
+    def test_work_and_output_grow_with_the_file_and_not_faster(self) -> None:
+        """Whatever compares everything with everything needs more than ten seconds or 20 MB for these files."""
+        def many(count: int, *rows: dict) -> Path:
+            path, text = self.tmp / str(count), "".join(json.dumps(one) + "\n" for one in rows)
+            path.write_text("".join(text.replace("#", f"{n:08x}") for n in range(count)))
+            return path
+
+        def ask(task: tuple[str, Path]) -> str:
+            limits = 'ulimit -t 10 && "$0" "$@" | head -c 20000000'
+            return self.run_cmd("bash", "-c", limits, SCRIPT, *task, cwd=self.tmp).stdout
+
+        versions = many(100_000, row(4, "07:00:00", "sync_drain", detail="#"))
+        devices = many(
+            20_000, row(1, "07:00:00", "source_context", "#" * 4, source={"local_member_ref": "0a" * 16}),
+            row(2, "07:00:00", "sync_drain", "#" * 4, group="#" * 8), row(3, "07:00:00", "sync_drain", "#" * 4, group=GROUP),
+        )
+        builds = many(
+            30_000, row(1, "07:00:00", "source_context", session="#" * 4, source={"app_version": "1.0+#"}),
+            row(2, "07:00:00", "kind_#", session="#" * 4),
+        )
+        with builds.open("a") as file:
+            wide = {"app_version": "9" * 100_000}
+            rows = [row(1, "07:00:00", "source_context", MAC, source=wide), *(row(n, "07:00:00", f"k{n}", MAC) for n in range(2, 900))]
+            file.writelines(json.dumps(one) + "\n" for one in rows)
+        with ThreadPoolExecutor() as pool:
+            tasks = ("overview", versions), ("overview", devices), ("groups", devices), ("overview", builds), ("builds", builds)
+            of_versions, of_devices, of_groups, of_builds, table = pool.map(ask, tasks)
+        self.assertIn("UTC, 100000 rows", of_versions)
+        self.assertEqual(of_devices.count(" and 19994 more\n"), 20_000)
+        self.assertEqual(of_groups.count("  [and 19994 more]\n"), 20_000)
+        self.assertEqual(of_groups.count("\n"), 40_000)
+        self.assertEqual(of_builds.count("  build     1.0+"), 30_000)
+        self.assertIn("  30000 builds and 30001 kinds are too many for a table, so name fewer files\n", table)
+        self.assertEqual(table.count("\n  k"), 898)
+        self.assertLess(len(table), 200_000)
 
     def test_more_than_a_gigabyte_is_refused(self) -> None:
         large = self.file("large", *run("07:00:00", "07:00:01"))
@@ -295,6 +344,8 @@ class DeviceAuditTest(RepoTest):
         self.assertTrue(on_phone_only.endswith(f"  [{MAC[:8]}, the same person, has no row about it]"))
         self.assertNotIn("the same person", on_both + on_mac)
         self.assertEqual(self.ask("groups", "--account", PHONE, "--group", "1a1a", export).splitlines(), [on_both])
+        strangers = self.file("b", *self.group_rows(PHONE, GROUP), *self.group_rows(MAC, "1a" * 32))
+        self.assertNotIn("the same person", self.ask("groups", strangers))
 
     # sessions
 
