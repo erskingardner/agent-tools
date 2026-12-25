@@ -82,7 +82,8 @@ query($owner: String!, $name: String!, $pin: String!, $branches: String!) {
         head: commits(last: 1) { nodes { commit { oid committedDate
           file(path: $pin) { object { ... on Blob { text } } }
           status { contexts { context url: targetUrl state createdAt } }
-          checkSuites(last: 30) { nodes { id updatedAt workflowRun { event runNumber workflow { id name } }
+          checkSuites(last: 30) { nodes { id status conclusion updatedAt
+            workflowRun { url event runNumber workflow { id name } }
             checkRuns(first: 100, filterBy: {checkType: LATEST}) { nodes {
               name url conclusion startedAt completedAt
             } }
@@ -251,7 +252,10 @@ def checks_on(commit: dict) -> list[Check]:
     They come from the check suites, because the summary that GitHub shows on a pull
     request (statusCheckRollup) leaves out workflows that were started by hand.
     A workflow that ran again for the same event replaces its earlier run. Runs for
-    different events, such as a push and a start by hand, count side by side."""
+    different events, such as a push and a start by hand, count side by side.
+    A run is a check of its own while it goes on, because it does not list the jobs
+    that wait for others, and also if it ended without a job. One that is held until
+    somebody allows it (ACTION_REQUIRED) is none."""
     checks = [
         Check(one["context"], outcome(one["state"]), when(one["createdAt"]), one["url"] or "", False)
         for one in (commit["status"] or {"contexts": []})["contexts"]
@@ -263,7 +267,10 @@ def checks_on(commit: dict) -> list[Check]:
         if key not in suites or suites[key]["workflowRun"]["runNumber"] < run["runNumber"]:
             suites[key] = suite
     for suite in suites.values():
-        run = suite["workflowRun"]
+        run, going_on = suite["workflowRun"], suite["status"] != "COMPLETED"
+        if run and (going_on or not suite["checkRuns"]["nodes"]) and suite["conclusion"] != "ACTION_REQUIRED":
+            result = outcome(None if going_on else suite["conclusion"])
+            checks.append(Check(f"{run['workflow']['name']} ({run['event']})", result, when(suite["updatedAt"]), run["url"], True))
         for one in suite["checkRuns"]["nodes"]:
             name = f"{run['workflow']['name']} / {one['name']} ({run['event']})" if run else one["name"]
             moved = when(one["completedAt"] or one["startedAt"] or suite["updatedAt"])
