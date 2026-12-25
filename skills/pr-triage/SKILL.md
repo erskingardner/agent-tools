@@ -196,6 +196,8 @@ The user decides from the first screen, so begin with it:
 
 3. > Reply `as suggested` to accept all of these, or answer single ones.
 
+   If the policy wants a PR confirmed on its own, say so in its row, and write "all of these except #12" here.
+
 The details follow, in this order and without empty sections. Say for every PR whether it is a fix, a feature or a chore:
 
 ### Ready to Merge
@@ -284,6 +286,6 @@ The authors do not see this conversation. When the user answers a question about
 
 ### 5.5 Remember the decision
 
-If an answer will hold for other PRs too, keep it in `.agents/pr-triage.md`: one line under **Decided before** with the rule, the reason that the user gave, and a link to the PR or issue. Change or remove the lines that it makes out of date. The file is as public as the repository, so leave out who said it and anything about people. If the decision also holds for a sister repository, offer to add it there.
+If an answer will hold for other PRs too, keep it in `.agents/pr-triage.md`: one line under **Decided before** with the rule, the reason that the user gave, and a link to the PR or issue. The rule covers what was decided and no more, because later PRs are closed on its word. If the decision is a list that still changes, such as a tracking issue, link to it instead of copying it. Change or remove the lines that the answer makes out of date. The file is as public as the repository, so leave out who said it and anything about people. If the decision also holds for a sister repository, offer to add it there.
 
 Do that in a temporary clone or worktree of your own, never in a checkout of the user, and open one PR for all rules of this pass. Quote the changed lines in your answer, and merge that PR only when the user agrees.
