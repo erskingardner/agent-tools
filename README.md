@@ -55,7 +55,7 @@ if the repository carries them:
 ```
 
 `land-change` hands parts of its work to `review-local`, `gh-create-pr`,
-`test-audit`, `gh-address-comments` and `close-out`, so add those with it.
+`test-audit` and `close-out`, so add those with it.
 
 The copies are exact and come from the published `master`. If somebody edited
 one in place, the script refuses to overwrite it: move the edit into

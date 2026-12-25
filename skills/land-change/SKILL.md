@@ -8,7 +8,7 @@ description: >-
   conflicts. Merges when the user asks to land, ship or merge, or when the
   repository's rules say to; otherwise stops and reports. Use when asked to
   fix an issue ("fix #123", an issue URL), build and ship a change, land, open
-  a PR for, enqueue, or merge a change.
+  a PR for, enqueue, or merge a change, or answer the review comments on it.
 user-invocable: true
 ---
 
@@ -252,8 +252,25 @@ Bring in the user, with the run link and what you found, after a second flake
 or for any failure you cannot classify. Never skip, weaken, ignore or
 retry-loop a test to get a change through.
 
-Human review comments that arrive on the PR are handled with the
-`gh-address-comments` skill.
+### When somebody comments
+
+Treat a comment like a reviewer's finding: check its premise, fix what is right,
+redo steps 2 and 3 for the fix, and push it. Then answer each person's thread,
+with the commit that fixed it or with why you did not follow it. A comment that
+asks for more than the change is for goes to the user.
+
+`gh pr view <pr> --comments` leaves out the threads on lines of the diff. List
+the open ones, and answer with the `databaseId` of a thread's first comment:
+
+```sh
+gh api graphql --paginate -F owner='{owner}' -F repo='{repo}' -F n=<pr> -f query='
+query($owner: String!, $repo: String!, $n: Int!, $endCursor: String) {
+  repository(owner: $owner, name: $repo) { pullRequest(number: $n) {
+    reviewThreads(first: 100, after: $endCursor) { pageInfo { hasNextPage endCursor } nodes {
+      isResolved path line comments(first: 50) { nodes { databaseId author { login } body } } } } } }
+}' -q '.data.repository.pullRequest.reviewThreads.nodes[] | select(.isResolved | not)'
+gh api 'repos/{owner}/{repo}/pulls/<pr>/comments/<databaseId>/replies' -f body="<answer>"
+```
 
 ## 6. Stop and report
 
