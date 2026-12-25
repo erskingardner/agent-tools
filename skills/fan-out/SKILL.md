@@ -26,11 +26,15 @@ A sub-session costs a brief, a cold start and a check of what it did. A few smal
 changes, or a short chain in which each one waits for the one before, are quicker
 done by yourself with `land-change`.
 
+Read the repository's `AGENTS.md` and its rules for `land-change` first. They say
+which branch changes land on (`<base>` below; the default branch if they name no
+other), which one a piece starts from, what it has to pass, and which decisions
+need a person.
+
 ## 1. Find out what is really left
 
 Read the tracking issue with all its comments, and the open issues it links.
-Then compare them with the default branch as it is now, because such lists go
-stale:
+Then compare them with `origin/<base>` as it is now, because such lists go stale:
 
 - An item may be done, half done, pointless by now, or wrong about the code. For
   one that is marked as done, it is enough to see that the result is there.
@@ -45,14 +49,11 @@ stale:
 
 ## 2. Plan
 
-Read the repository's `AGENTS.md` and its rules for `land-change`. They say which
-branch to start from, what a piece has to pass, and which decisions need a
-person.
-
-Then look at the code that each item will change. Two pieces collide when landing
-one breaks the other or makes its checks worthless: they rewrite the same code,
-or one changes something the other relies on, such as an interface, a schema, a
-lockfile or a generated file. Different places in the same file do not collide.
+Look at the code that each item will change. Two pieces collide when landing one
+breaks the other or makes its checks worthless: they rewrite the same code, or
+one changes something the other relies on, such as an interface, a schema, a
+lockfile or a generated file. Sharing a file is not enough: independent edits in
+different places do not collide.
 
 - Items with one common cause are one piece, and it fixes the cause.
 - Small items that collide or belong together go into one pull request. A few
@@ -110,8 +111,9 @@ A sub-session knows nothing of this thread, so its brief has to stand alone:
    ```
 
 A piece can also end in an answer, such as a measurement or a decision, instead
-of a pull request. Ask for it in the report, check it, and post it on the issue
-yourself.
+of a pull request. Then leave out what the text says about branches, reviews and
+pull requests, and ask for the answer and what supports it in the report. Check it
+and post it on the issue yourself.
 
 ## 4. Run them
 
@@ -176,9 +178,9 @@ If the pull requests wait for the user, say in which order to merge them, and
 stop here.
 
 Pieces that are green one by one can still fail together. When the last one has
-merged, run the full checks and the end-to-end smoke test on the default branch
-as it is now, and go through the goal of the tracking issue point by point. Close
-it only if every point is met.
+merged, run the full checks and the end-to-end smoke test on `origin/<base>` as it
+is now, and go through the goal of the tracking issue point by point. Close it
+only if every point is met.
 
 Then use the `close-out` skill for the children and for this thread, and report:
 what landed, what you left out and why, and what needs the user.
