@@ -69,7 +69,8 @@ class ReviewLocalTest(RepoTest):
         self.commit(self.repo, {"app.txt": "two\n"})
         inputs = self.prepare("cursor", "--round", 1, "--role", "proof")["REVIEW_DIR"] / "cursor-input"
         self.assertIn("take nothing on trust", (inputs / "prompt.md").read_text())
-        self.prepare("cursor", "--round", 1, "--role", "other", code=2)
+        for wrong in ("other", "proof:"):
+            self.prepare("cursor", "--round", 1, "--role", wrong, code=2)
         self.prepare("codex", "claude", "--round", 1, "--role", "proof", code=2)
         self.prepare("codex", "--round", 3, "--arbiter", "--notes", self.notes, "--role", "proof", code=2)
 
@@ -147,25 +148,35 @@ class ReviewLocalTest(RepoTest):
     def test_every_verdict_is_recorded_with_who_gave_it(self) -> None:
         head = self.commit(self.repo, {"app.txt": "two\n"})
         self.fake_cli("codex", 'while [[ $1 != -o ]]; do shift; done; echo "VERDICT: changes-needed" > "$2"')
-        self.fake_cli("claude", 'echo "No verdict"')
+        self.fake_cli("claude", 'echo "VERDICT: merge"')
         round_ = self.prepare("codex", "claude", "--round", 2, "--notes", self.notes)
-        for seat, code in (("codex", 0), ("claude", 1)):
+        for seat in ("codex", "claude"):
             self.launch(seat, round_)
-            self.check(seat, round_, code=code)
-        records = (self.tmp / "state/agent-tools/reviews.jsonl").read_text().splitlines()
-        self.assertEqual(len(records), 1, "a failed seat gave no verdict")
-        record = json.loads(records[0])
-        self.assertRegex(record.pop("time"), r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
-        self.assertEqual(record, {"repo": "project-origin", "head": head, "round": 2, "seat": "codex",
-                                  "model": "gpt-6.3-astra", "role": "general", "verdict": "changes-needed"})
+            self.check(seat, round_)
+        self.check("claude", round_, launch_code=7, code=1)
+        log = self.tmp / "state/agent-tools/reviews.jsonl"
+        self.assertEqual(log.stat().st_mode & 0o777, 0o600, "it names private repositories")
+        records = [json.loads(line) for line in log.read_text().splitlines()]
+        for record in records:
+            self.assertRegex(record.pop("time"), r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+        change = {"repo": "project-origin", "head": head, "round": 2}
+        self.assertEqual(records, [
+            {**change, "seat": "codex", "model": "gpt-6.3-astra", "role": "general", "verdict": "changes-needed"},
+            {**change, "seat": "claude", "model": "claude-opus-5-6", "role": "proof", "verdict": "merge"},
+        ])
 
     def test_a_record_that_cannot_be_written_does_not_fail_the_seat(self) -> None:
         self.commit(self.repo, {"app.txt": "two\n"})
         self.fake_cli("claude", 'echo "VERDICT: merge"')
-        self.env["XDG_STATE_HOME"] = "/dev/null"
         round_ = self.prepare("claude", "--round", 1)
         self.launch("claude", round_)
+        state = self.env["XDG_STATE_HOME"]
+        self.env["XDG_STATE_HOME"] = "/dev/null"
         self.assertEqual(self.check("claude", round_), "OK claude: VERDICT: merge\n")
+        self.env["XDG_STATE_HOME"] = state
+        (round_["REVIEW_DIR"] / ".round").unlink()
+        self.assertEqual(self.check("claude", round_), "OK claude: VERDICT: merge\n")
+        self.assertFalse((self.tmp / "state/agent-tools/reviews.jsonl").exists(), "half a record is not JSON")
 
     def test_a_seat_that_wrote_into_its_checkout_fails(self) -> None:
         self.commit(self.repo, {"app.txt": "two\n", ".gitignore": "build/\n"})

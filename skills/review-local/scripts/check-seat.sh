@@ -62,12 +62,13 @@ fi
 
 echo "OK $seat: $verdict"
 
-# The record is a side product: whatever goes wrong here, the verdict stands.
+# The record is a side product: whatever goes wrong here, the verdict stands. It
+# names private repositories, so only its owner may read it.
 log_dir="${XDG_STATE_HOME:-$HOME/.local/state}/agent-tools"
 if [[ "$(head -1 "$review")" =~ model\ \`([^\`]+)\`,\ ([a-z]+)$ ]]; then
-  { mkdir -p "$log_dir" &&
+  ( umask 077 && round="$(cat "$review_dir/.round")" && mkdir -p "$log_dir" &&
     printf '{"time":"%s",%s,"seat":"%s","model":"%s","role":"%s","verdict":"%s"}\n' \
-      "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$(cat "$review_dir/.round")" "$seat" \
+      "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$round" "$seat" \
       "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "${verdict#*: }" >> "$log_dir/reviews.jsonl"
-  } 2>/dev/null || true
+  ) 2>/dev/null || true
 fi

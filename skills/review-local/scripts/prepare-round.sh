@@ -71,10 +71,10 @@ if [[ ! $round =~ ^[1-9][0-9]*$ ]]; then
   echo "--round <n> is required: 1 for a change's first round (see SKILL.md)" >&2
   exit 2
 fi
-case "$mode:${#seats[@]}:$role" in
-  *: | review:1:general | review:1:proof) ;;
-  *) echo "--role is general or proof, for a review by a single seat" >&2; exit 2 ;;
-esac
+if [[ -n $role ]] && ! [[ $mode:${#seats[@]}:$role =~ ^review:1:(general|proof)$ ]]; then
+  echo "--role is general or proof, for a review by a single seat" >&2
+  exit 2
+fi
 if [[ $mode == arbiter && -z $notes_file ]]; then
   echo "--arbiter needs --notes: the findings of every round and your answers" >&2
   exit 2
