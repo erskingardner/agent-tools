@@ -29,8 +29,9 @@ places:
   they are measurements, not goals.
 
 For a whole package or subsystem, read [CAMPAIGN.md](CAMPAIGN.md) before
-starting. If it has only a few test files, the marks of step 3 and the gaps of
-step 5 are enough.
+starting. If it has only a few test files, do without the lanes, subagents and
+separate PRs. The baseline (step 1), the marks (step 3), the gaps (step 5) and
+the preservation checks (step 7) still apply.
 
 ## Repository rules come first
 

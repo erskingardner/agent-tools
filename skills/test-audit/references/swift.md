@@ -84,7 +84,8 @@ different program.
   tests need no host.
 - Swift Testing runs tests side by side in one process, so times from an
   ordinary run include waiting for the others. Measure with
-  `-parallel-testing-enabled NO` or `swift test --no-parallel`.
+  `-parallel-testing-enabled NO` or `swift test --no-parallel`: with either,
+  Swift Testing too runs one test after the other.
 - `.serialized` orders the tests of its own suite only. Give each test its own
   state: a temporary folder, `UserDefaults(suiteName:)`, never `.standard` or
   the real keychain.
@@ -128,11 +129,13 @@ xcrun xccov view --report --json "$SCRATCH/baseline.xcresult"   # per file and f
 xcrun xccov view --archive --json "$SCRATCH/baseline.xcresult"  # per line
 ```
 
-- A production file that the report does not list is in no target that was
-  built. That is a matter of target membership, not a gap of 0%.
-- With a host app, make one run whose filter matches nothing and take its
-  covered lines out of the other reports: the launch covers them, no test
-  does.
+- A production file that the report does not list was not measured, which is
+  not the same as 0%. Either coverage is limited to certain targets
+  (`CodeCoverageTargets` in the scheme, `codeCoverage` in the test plan), or
+  no target that was built contains the file.
+- With a host app, the launch covers lines as well. A run whose filter matches
+  nothing shows which. For those lines coverage says nothing about the tests:
+  look for an assertion on what they do, or try a mutation.
 - For a package, `xcodebuild` reports 0 of 0 lines for the library. Use
   `swift test --enable-code-coverage`, then `swift test --show-codecov-path`
   for the JSON file. Only its files under `Sources/` count.

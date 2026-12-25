@@ -35,9 +35,10 @@ the store, the transport.
   `assertThrows(Exception::class.java)`, `runCatching { ... }.isFailure`.
 - Negatives before the work ran:
   - in `runTest`, a launched coroutine starts only when the test suspends or
-    calls `runCurrent()` or `advanceUntilIdle()`. For delayed work in
-    `backgroundScope`, `advanceUntilIdle()` is not enough: use
-    `advanceTimeBy(...)`;
+    calls `runCurrent()` or `advanceUntilIdle()`. The latter stops as soon as
+    only work of `backgroundScope` is left. For that, call `runCurrent()`, and
+    before it `advanceTimeBy(<the delay>)` if the work is delayed:
+    `advanceTimeBy` alone stops just short of what is due at the new time;
   - in Robolectric, work posted to the main looper waits for
     `shadowOf(Looper.getMainLooper()).idle()`.
 - Assertions nobody waits for: a failure inside `Thread { }` or in a scope that
