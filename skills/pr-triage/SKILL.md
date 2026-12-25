@@ -186,7 +186,7 @@ Approving CI is not the end of a PR's triage. When the reviews are done, run `fe
 The user decides from the first screen, so begin with it:
 
 1. One sentence: how many PRs are open, how many need an answer, and what is still running.
-2. One row for each PR that needs an answer, the most important one first. The question makes sense without the details below, and without names from the code:
+2. One row for each PR that needs an answer, the most important one first. The question makes sense without the details below, and without names from the code. If a merge needs a maintainer's decision, the question says why ("Merge it? It changes the release workflow"):
 
    | PR | Question | I suggest | Reply |
    | --- | --- | --- | --- |
@@ -235,7 +235,13 @@ Camp 2, open questions, and security escalations. For each item include:
 
 ### 5.1 What the answer covers
 
-Act only on what the user has confirmed, now or in advance ("review them, and merge what you approve once it is green"). `merge all` covers the PRs where your question was "Merge it?" and you suggested yes. It never covers one whose review is not done or that has another open question. Say in one line what you left out.
+Act only on what the user has confirmed, now or in advance:
+
+- **`merge all`, or a general yes in advance** ("review them, and merge what you approve once it is green") covers only what is **Ready to Merge**. It never covers a PR whose review is not done or that has an open question.
+- **`as suggested`** accepts every row of the table as it stands there, also a merge that needs a decision, unless the policy forbids confirming that one together with others.
+- **Any other merge that needs a decision** takes a yes that names the PR.
+
+Say in one line what you left out.
 
 ### 5.2 Merge confirmed PRs
 
