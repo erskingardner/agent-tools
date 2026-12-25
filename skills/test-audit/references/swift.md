@@ -111,16 +111,19 @@ different program.
 ```sh
 xcodebuild test -scheme <scheme> -testPlan <the plan CI uses> \
   -destination '<destination>' -derivedDataPath "$SCRATCH/dd" \
-  -parallel-testing-enabled NO -enableCodeCoverage YES \
-  -resultBundlePath "$SCRATCH/baseline.xcresult" \
+  -enableCodeCoverage YES -resultBundlePath "$SCRATCH/baseline.xcresult" \
   > "$SCRATCH/baseline.log" 2>&1; echo "exit=$?"
 xcrun xcresulttool get test-results tests \
   --path "$SCRATCH/baseline.xcresult" > "$SCRATCH/tests.json"
 ```
 
-Leave out `-testPlan` if the scheme has none. Each `Test Case` node has a
-`nodeIdentifier`, a `result` and `durationInSeconds`. A build unit is a test
-bundle with its host app.
+Leave out `-testPlan` if the scheme has none, and set
+`-parallel-testing-enabled` as CI does: some tests fail only beside others.
+Take the times from a second run with `test-without-building`,
+`-parallel-testing-enabled NO` and a result bundle of its own.
+
+Each `Test Case` node has a `nodeIdentifier`, a `result` and
+`durationInSeconds`. A build unit is a test bundle with its host app.
 
 ## Coverage
 
