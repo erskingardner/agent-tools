@@ -61,11 +61,10 @@ point a bump there.
 
 - Each candidate has its own branch and pull request, opened even while an older
   one is open. A repair on the older one does not come along. Look there first.
-- The bump workflow is meant to merge a bump that only moves the pin, once CI's
-  full tier has passed. One that is still open needs you: a check failed, the
-  pull request's own run is held (see below), or the description names something
-  "to finish by hand", such as MDK's `[patch]` entries, which move together
-  with the pin.
+- The bump workflow merges a bump that only moves the pin, once CI's full tier
+  has passed. One that is still open needs you: a check failed, `master` was
+  frozen, or the description names something "to finish by hand", such as MDK's
+  `[patch]` entries, which move together with the pin.
 - The pin is only a commit. The commit titles on MDK's `rc-meta` branch say
   which candidate it is. There are no generated bindings: if Clippy passed, no
   call that this repository uses has changed.
@@ -79,13 +78,23 @@ point a bump there.
 - GitHub leaves a run that was started by hand out of the pull request's checks,
   so `gh pr checks` shows neither the full tier nor its failure. The script of
   step 1 lists it, and `gh run list --workflow ci.yml --commit <sha>` finds it.
-- While the bot's commit is still the last one, the pull request's own run is
-  held (`action_required`), and GitHub refuses every merge until that run has
-  passed too, also the bump workflow's. The script says nothing about a held
-  run; the command above lists it, with the event `pull_request`. So once the
-  full tier is green, approve that run with `gh api -X POST
+- While the bot's commit is still the last one, GitHub refuses your merge: it
+  does not count the full tier, and it holds the pull request's own run
+  (`action_required`). The bump workflow's last job, `Merge once CI passes`,
+  reports the full tier in a way that counts, and merges. It looks only at the
+  run that the workflow started, so after a flake rerun that run's failed jobs
+  and start no new run. Once it is green and `master` is not frozen, run the
+  last job again: the description links to the workflow's run, `gh run view
+  <run> --json jobs` names the job's `databaseId`, and `gh run rerun --job
+  <databaseId>` starts it. Leave the held run alone: once approved, it has to
+  pass too.
+- You need the held run only if that last job was skipped, or if GitHub still
+  misses `CI passed` when the job merges. First make sure that the full tier is
+  green on this commit (start it if it never ran) and that nothing is left to
+  finish by hand. Then find the held run with `gh run list --workflow ci.yml
+  --commit <sha> --event pull_request`, approve it with `gh api -X POST
   repos/marmot-protocol/marmot-agents/actions/runs/<run id>/approve`, and merge
-  when it has passed.
+  when it has passed too.
 - `tools/ci/check_pr_trailers.py` checks the trailers your commit needs. They
   must be true for this candidate, also on a repair you cherry-picked.
 - After one review round and a green full tier you may merge a repair without
