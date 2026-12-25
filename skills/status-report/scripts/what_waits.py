@@ -29,7 +29,7 @@ query($open: String!, $review: String!, $merged: String!, $first: Int!) {%s
     latestOpinionatedReviews(first: 20) { nodes { state submittedAt author { login } } }
     commits(last: 1) { nodes { commit { committedDate statusCheckRollup { contexts(first: 100) { totalCount nodes {
       ... on CheckRun { name status conclusion startedAt completedAt
-        checkSuite { workflowRun { workflow { name } } } }
+        checkSuite { id workflowRun { event workflow { id } } } }
       ... on StatusContext { context state createdAt }
     } } } } } }
   } } }
@@ -125,7 +125,8 @@ def approvals(repo: dict, now: datetime) -> tuple[list[str], str]:
             if mine:
                 found.append(f"  {run['html_url']}  {run['name']}\n      {listed(mine)}, for {ago(run['updated_at'], now)}")
         if repo["viewerPermission"] in WRITE:
-            # A run that nobody allowed to start stays in this list forever, so only the current commits count.
+            # A run that nobody allowed to start stays in this list for 30 days, even if its pull request has moved on,
+            # so only the current commits count.
             held = {run["head_sha"]: run["created_at"] for run in entries(f"{runs}?per_page=100&status=action_required", "workflow_runs")}
             prs = entries(f"repos/{name}/pulls?per_page=100") if held else []
             if forks := [pr for pr in prs if pr["head"]["sha"] in held and not pr["draft"]]:
@@ -151,21 +152,28 @@ def ago(when: str | None, now: datetime) -> str:
 
 
 def checks(commit: dict) -> list[tuple[str, str, str | None]]:
-    """Name, state and time of each check on the last commit. Of one that ran twice, only the last run counts."""
-    found: dict[tuple[str, str], tuple[str, str, str | None]] = {}
+    """Name, state and time of each check on the last commit.
+
+    GitHub also lists the checks of a run that a later run of the same workflow has replaced. None of them counts, not
+    even one with a name that the later run does not have: a run that was cancelled early leaves some.
+    """
     nodes = ((commit["statusCheckRollup"] or {}).get("contexts") or {}).get("nodes", [])
     # One without a time has not started yet, so it is the newest.
-    for node in sorted(nodes, key=lambda node: node.get("startedAt") or node.get("createdAt") or "9"):
+    nodes = sorted(nodes, key=lambda node: node.get("startedAt") or node.get("createdAt") or "9")
+    runs: dict[str, object] = {}  # in the order in which they began, each with what it is a run of
+    for suite in (node["checkSuite"] for node in nodes if "context" not in node):
+        run = suite["workflowRun"]
+        runs.setdefault(suite["id"], (run["workflow"]["id"], run["event"]) if run else suite["id"])
+    latest = {of: suite for suite, of in runs.items()}
+    found = []
+    for node in nodes:
         if "context" in node:
             state = "IN_PROGRESS" if node["state"] in ("PENDING", "EXPECTED") else node["state"]
-            found["", node["context"]] = (node["context"], state, node["createdAt"])
-            continue
-        workflow = ((node["checkSuite"] or {}).get("workflowRun") or {}).get("workflow") or {}
-        state = node["conclusion"] or node["status"]
-        found[workflow.get("name", ""), node["name"]] = (
-            node["name"], state, node["completedAt"] if node["conclusion"] else node["startedAt"],
-        )
-    return list(found.values())
+            found.append((node["context"], state, node["createdAt"]))
+        elif node["checkSuite"]["id"] in latest.values():
+            time = node["completedAt"] if node["conclusion"] else node["startedAt"]
+            found.append((node["name"], node["conclusion"] or node["status"], time))
+    return found
 
 
 def listed(names: list[str]) -> str:
