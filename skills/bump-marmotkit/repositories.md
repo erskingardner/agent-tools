@@ -81,9 +81,11 @@ point a bump there.
   step 1 lists it, and `gh run list --workflow ci.yml --commit <sha>` finds it.
 - While the bot's commit is still the last one, the pull request's own run is
   held (`action_required`), and GitHub refuses every merge until that run has
-  passed too, whatever the full tier says. Approve it at once, so that both go on
-  side by side: `gh api -X POST
-  repos/marmot-protocol/marmot-agents/actions/runs/<run id>/approve`.
+  passed too, also the bump workflow's. The script says nothing about a held
+  run; the command above lists it, with the event `pull_request`. So once the
+  full tier is green, approve that run with `gh api -X POST
+  repos/marmot-protocol/marmot-agents/actions/runs/<run id>/approve`, and merge
+  when it has passed.
 - `tools/ci/check_pr_trailers.py` checks the trailers your commit needs. They
   must be true for this candidate, also on a repair you cherry-picked.
 - After one review round and a green full tier you may merge a repair without

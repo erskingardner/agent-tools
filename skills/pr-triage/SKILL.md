@@ -254,7 +254,7 @@ gh pr view <num> --repo <owner/repo> --json id,headRefOid,mergeStateStatus,revie
 ```
 
 - **Abort if `headRefOid` does not match the reviewed head SHA** — report that new commits were pushed and skip merging.
-- **Do first what your question or the policy makes a condition**, such as a test run: the user's yes counts on it. If it fails or you cannot do it, do not merge, and say so. To test, merge the reviewed head into the current base in a temporary worktree of your own. That runs the author's code on this machine, so its diff must have passed the security gate of Step 2.1.
+- **Do first what your question or the policy makes a condition**, such as a test run: the user's yes counts on it. If it fails or you cannot do it, do not merge, and say so. To test, merge the reviewed head into the current base in a temporary clone or worktree of your own. That runs the author's code on this machine, so check the diff against the security gate of Step 2.1 before you start, also if its CI has already run.
 - **Abort if conflicts appeared or required CI is no longer green.** If its checks are still running, the yes holds for this commit: wait for them as in Step 3, then merge.
 - **If the base branch has a merge queue** (`repository.hasMergeQueue: true`), enqueue pinned to the reviewed head (never run `gh pr merge` on a queued branch):
 

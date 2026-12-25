@@ -60,7 +60,7 @@ What you last saw is out of date. Look again, at everything at once:
 | Waiting for the user | a session has `waitingForInput`, or is `completed` and its last message asks something that nobody has answered or done since; a pull request or a run needs a person |
 | Stuck | a session failed, was interrupted, or ends with a message that it hit a usage limit (it still counts as `completed`, and does not always go on by itself when the limit resets); a pull request is ready, has failed or has a conflict, and nobody watches it and no running session has it in its list; a step takes much longer than the last few times (`gh run list --workflow <name>`) |
 | Running | a session is `running`, or `waiting`, which means for its own sub-session or command; checks are at work |
-| Finished | a session is `completed`, with nothing open and no question |
+| Finished | a session is `completed`, has nothing open, and none of the rows above fits |
 
 A running session can also hold questions that it has put aside, and nothing in the
 list shows them. The tracking issue it works through may name them. Otherwise, say
