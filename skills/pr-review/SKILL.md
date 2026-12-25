@@ -121,7 +121,8 @@ Populate it at posting time:
   `Not exposed by runtime` rather than guessing or omitting the row.
 - **Recommended action:** use **Merge** with `--approve`, **Fix blocking issues
   before merge** with `--request-changes`, or **Resolve serious concerns before
-  merge** with `--comment`.
+  merge** with `--comment`. If nothing is left to fix and only the direction is
+  open, use **Wait for the maintainers' decision** with `--comment`.
 
 #### Resolve runtime metadata
 
