@@ -14,7 +14,7 @@ there is not, and 2 if it could not find out.
          a new candidate yet, it starts that workflow. When it has not been able
          to ask GitHub for a day, it says yes once, so that an agent finds out why.
 --done   Nothing is left for an agent to do for this candidate in the pull request
-         that is open now, if there is one. The next pull request counts anew.
+         that pins it now, if there is one. One that pins it later counts anew.
 
 Works with Python 3.9, which is what a scheduler finds on a Mac.
 """
@@ -123,8 +123,9 @@ class Seen(NamedTuple):
     proposals: list  # open pull requests that move the pin; one for the newest candidate comes first
 
     def job(self) -> list:
-        """What an agent would be started for: this candidate, in this pull request."""
-        return [self.version, self.proposals[0]["number"] if self.proposals else None]
+        """What an agent would be started for: this candidate, in the pull request that pins it, if there is one."""
+        pr = self.proposals[0] if self.proposals else None
+        return [self.version, pr["number"] if pr and self.commit in pin_in(pr) else None]
 
 
 def look(name: str) -> Seen:

@@ -187,8 +187,8 @@ class PendingBumpTest(RepoTest):
         self.github(proposal(check(), moves_to=newer), newest=newer)
         self.pending("--gate", code=0)
 
-    def test_a_new_pull_request_is_a_new_job(self) -> None:
-        for before in ((), (proposal(check(), moves_to=OLD, number=6),)):
+    def test_a_pull_request_that_comes_to_pin_the_candidate_is_a_new_job(self) -> None:
+        for before in ((), (proposal(check(), moves_to=OLD),)):  # a new one, and the open one moved
             self.github(*before, run=("completed", "failure"))
             self.pending("--gate", code=0)
             self.pending("--done", "0.25.0-rc.2", code=0)
@@ -196,6 +196,7 @@ class PendingBumpTest(RepoTest):
             self.github(proposal(check()))
             self.pending("--gate", code=0)
             self.pending("--done", "0.25.0-rc.2", code=0)
+            self.pending("--gate", code=1)
 
     def test_a_gate_that_cannot_ask_says_so_once_a_day(self) -> None:
         self.github(proposal(pushed=0))
