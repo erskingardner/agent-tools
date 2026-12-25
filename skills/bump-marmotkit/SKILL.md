@@ -108,7 +108,9 @@ then hand over (step 6). The next session then starts from them.
 ## 4. Repair
 
 Work on the pull request's own branch, in your own worktree and with the full
-history (never a shallow fetch).
+history (never a shallow fetch). If git says that another worktree already uses
+that branch, leave that worktree alone: fetch, and start a branch of your own
+from `origin/<bump branch>`.
 
 - Never edit the pin or the generated bindings by hand. The repository's sync
   command writes both. Use it also to move the branch to a newer candidate.
@@ -137,15 +139,17 @@ heavy builds to CI and say so.
 Commit your repair signed, and get it reviewed with `review-local`. One round is
 enough here, unless it leads to a large fix or repositories.md wants both
 reviewers to say merge. Push everything in one go: the runners are few, and every
-push starts the full checks again.
+push starts the full checks again. If your local branch has another name, push
+with `git push origin HEAD:<bump branch>`. Any other push leaves the pull
+request without your repair.
 
 Then wait for the checks, and sort what fails now as in step 3. One failure
 often hides the next.
 
 ## 6. Merge, or hand over
 
-Merge it yourself (squash, `--match-head-commit <sha>`) only if all of this is
-true:
+Merge it yourself (squash, `--match-head-commit <sha>`, no `--delete-branch` or
+`-d`) only if all of this is true:
 
 - it pins the candidate you looked at, and has no conflicts;
 - every check passed on its head;
@@ -158,6 +162,10 @@ true:
 In every other case it waits for a person. Say on the pull request, in a few
 lines, what changed for the app, what you repaired, and the one question that
 is left. "Ready. Shall I merge it?" is one too.
+
+GitHub deletes the remote branch by itself. With `--delete-branch`, `gh` would
+also remove the worktree of an earlier session that still has the bump branch
+checked out, and with it a repair that was never pushed.
 
 After a merge, close the older bump pull requests that this one replaces, with
 a link to it.

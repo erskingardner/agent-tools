@@ -317,7 +317,9 @@ gh pr merge <pr> --squash --match-head-commit <sha>
 If it is refused because the branch is out of date, treat it as `BEHIND`.
 Never use `--admin`. Do not use `--auto` either: it stays armed when someone
 pushes, and the head is checked only when you turn it on, so a later,
-unreviewed commit could merge.
+unreviewed commit could merge. Nor `--delete-branch` (`-d`): with it, `gh` also
+removes any other worktree that has the branch checked out, and deletes the
+local branch, even if it has commits that were never pushed.
 
 After the merge, confirm the merge commit (`gh pr view <pr> --json
 mergeCommit`), remove the branch and your worktree as the `close-out` skill
