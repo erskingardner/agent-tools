@@ -1,5 +1,6 @@
 """Every skill loads, says where it comes from, and points only at files it has."""
 
+import os
 import re
 import unittest
 
@@ -52,3 +53,9 @@ class SkillsTest(unittest.TestCase):
                 for target in SCRIPT.findall(text):
                     with self.subTest(doc=str(doc.relative_to(ROOT)), target=target):
                         self.assertTrue((skill / target).exists() or (ROOT / target).exists())
+
+    def test_scripts_can_be_run(self) -> None:
+        for script in ROOT.glob("skills/*/scripts/*"):
+            if script.is_file() and script.read_bytes().startswith(b"#!"):
+                with self.subTest(script=str(script.relative_to(ROOT))):
+                    self.assertTrue(os.access(script, os.X_OK))

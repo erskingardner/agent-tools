@@ -112,8 +112,9 @@ A sub-session knows nothing of this thread, so its brief has to stand alone:
 
 A piece can also end in an answer, such as a measurement or a decision, instead
 of a pull request. Then leave out what the text says about branches, reviews and
-pull requests, and ask for the answer and what supports it in the report. Check it
-and post it on the issue yourself.
+pull requests, and ask for the answer, what supports it, and the commit of a
+freshly fetched `origin/<base>` that it holds for. Check it and post it on the
+issue yourself.
 
 ## 4. Run them
 
@@ -166,6 +167,9 @@ able to carry on from it alone. After each merge:
 - File what turned up on the way as an issue of its own, and link it: as part of
   this work if the goal needs it, otherwise as a follow-up.
 - Write down what you decided differently from the plan, and why.
+- List what waits for a decision by the user, with what you recommend, until it is
+  answered. While you go on with the rest, this is the only place where somebody
+  else can see it.
 
 If you stop before the end, leave a handover comment: what landed, what is open
 and where (pull request, branch, session), what you decided, and what comes next.
