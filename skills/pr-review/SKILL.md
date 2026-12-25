@@ -121,7 +121,8 @@ Populate it at posting time:
   `Not exposed by runtime` rather than guessing or omitting the row.
 - **Recommended action:** use **Merge** with `--approve`, **Fix blocking issues
   before merge** with `--request-changes`, or **Resolve serious concerns before
-  merge** with `--comment`.
+  merge** with `--comment`. If nothing is left to fix and only the direction is
+  open, use **Wait for the maintainers' decision** with `--comment`.
 
 #### Resolve runtime metadata
 
@@ -193,5 +194,6 @@ After posting, report back in chat **concisely**.
 - Recommend merge
 - Request changes
 - Found serious issues
+- Waiting for the maintainers' decision
 
 Then a brief bullet list of the highest-signal findings (and a link to the PR). No long essay.

@@ -1,40 +1,40 @@
-# Per-Repo PR Triage Policy Template
+# Template for a repository's triage policy
 
-Save the section below as `.agents/pr-triage.md` in the repository, and edit it. The `pr-triage` skill reads it from the default branch on every run.
+Save the text below as `.agents/pr-triage.md` in the repository. Fill in what you know, and delete every line and section that says nothing: the defaults of the `pr-triage` skill then apply. The skill reads the file from the default branch on every run, and adds to "Decided before" when a maintainer settles something.
 
 ---
 
 ```markdown
-# PR Triage Policy
+# Pull request triage
 
-## Merge guardrails
-- **Never auto-merge this repo:** false  <!-- set true for specs, crypto crates, or high-assurance repos -->
-- **Preferred merge method:** squash     <!-- squash | merge | rebase -->
-- **Never-auto-merge paths (always Camp 2):**
-  - `.github/workflows/**`
-  - `specs/**`
-  - `src/crypto/**`
-  - `src/mls/**`
-  - `migrations/**`
+This repository's rules for the `pr-triage` skill (https://github.com/erskingardner/agent-tools/tree/master/skills/pr-triage).
 
-## Product direction & scope
-- **Current focus / roadmap priorities:**
-  - <e.g., Stability and MLS interop bug fixes; no new UX surfaces without an approved issue>
-- **Require a linked, maintainer-approved issue for:**
-  - All new features and protocol/spec changes
-  - Any PR larger than ~300 changed lines
+## Decided before
 
-## Bot & automated PRs
-- **Dependency bumps (Dependabot / Renovate):**
-  - Patch/minor non-sensitive bumps: eligible for Camp 1 merge confirmation when CI is green
-  - Major bumps or crypto/networking/core-protocol crates (`openmls`, `nostr-*`, etc.): always Camp 2
-- **Automated release-candidate (RC) PRs:**
-  - Match pattern: `<e.g., title starts with "chore(release):" or branch "rc/*">`
-  - Allowed files: `<e.g., pubspec.yaml, ios/Runner.xcodeproj/**, android/app/build.gradle, CHANGELOG.md>`
-  - Eligible for merge confirmation when CI is green and only allowed files changed: `true`
+What we do not want, or want in one certain way. A pull request against one of these gets a friendly answer with the reason and the link instead of a code review. If it brings a reason that the decision did not consider, the maintainers look at it again.
 
-## Contributor rules
-- **Team PRs:** Review and leave for the author to merge themselves.
-- **External fork CI approval:** Allowed after passing the pre-CI security gate (disable if repo uses `pull_request_target` with fork checkout or self-hosted runners).
-- **Drive-by / AI-slop policy:** Flag gratuitous unsolicited PRs as close candidates with a brief note pointing to `CONTRIBUTING.md`.
+- **<The rule in a few words.>** <Why, and what to do instead.> (<#123>)
+- **No search that loads old messages in the client.** It is slow on large chats. Search belongs into the library's index. (#123)
+
+## Needs a maintainer's decision
+
+- <Paths, for example `src/crypto/**`, `specs/**`, `migrations/**`>
+- <Kinds of changes, for example a new setting, or more than 300 changed lines without an agreed issue>
+- <Everything: nothing is ever merged from a batch here>
+
+## Who merges, and how
+
+- <Team members merge their own pull requests.>
+- <Merge method, if it is not squash>
+- <What a pull request needs besides green checks, for example a signed-off issue or a changelog entry>
+
+## Automated pull requests
+
+- <Dependency updates: patch and minor versions may go into the batch when the checks are green. Major versions, and everything around networking or cryptography, need a decision.>
+- <Release candidates: branch `<name>`, allowed files `<paths>`, and which skill or person looks after them>
+
+## Checks
+
+- <What green proves here and what it does not, for example: pull requests only get static checks, so look for the result of the full test run in the description.>
+- <Whether checks of pull requests from forks may be approved at all: not if a workflow uses `pull_request_target` with the fork's code, or a self-hosted runner.>
 ```

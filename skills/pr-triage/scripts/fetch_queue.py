@@ -12,8 +12,13 @@ Outputs JSON to stdout containing:
   - repository: default branch, merge queue, allowed merge methods,
     and presence of repo-local pr-triage skill/policy files on HEAD
   - pullRequests: open PRs with author trust, bot detection, merge state,
-    CI rollup, linked closing issues, changed files, viewer's review status
-    relative to headRefOid, and any pending action_required workflow runs
+    the checks that count, linked closing issues, merged PRs that mention it,
+    changed files, and any pending action_required workflow runs
+  - pullRequests[].viewerReview: null without a review by the viewer, else the
+    latest one, and what happened `since` the viewer's last word: "commits",
+    "replies" (from the people in repliesBy) or "nothing"
+
+Exits with 1 if GitHub did not answer everything.
 """
 
 from __future__ import annotations
@@ -23,6 +28,7 @@ import json
 import re
 import subprocess
 import sys
+import time
 from typing import Any
 
 TEAM_ASSOCIATIONS = {"OWNER", "MEMBER", "COLLABORATOR"}
@@ -49,7 +55,9 @@ SENSITIVE_PATH_PATTERNS = [
     re.compile(r"(^|/)(Dockerfile|Makefile|justfile|Justfile|build\.rs|setup\.py)$"),
     re.compile(r"(^|/)(package\.json|package-lock\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?)$"),
     re.compile(r"(^|/)(Cargo\.toml|Cargo\.lock|go\.mod|go\.sum|pyproject\.toml|poetry\.lock|uv\.lock)$"),
-    re.compile(r"(^|/)(Gemfile(\.lock)?|Podfile(\.lock)?|pubspec\.(yaml|lock)|gradle\.kts|build\.gradle)$"),
+    re.compile(r"(^|/)(Gemfile(\.lock)?|Podfile(\.lock)?|pubspec\.(yaml|lock)|Package\.(swift|resolved))$"),
+    re.compile(r"\.(gradle|gradle\.kts|pbxproj|xcconfig|xcscheme|xctestplan)$|(^|/)gradle(\.properties$|/)"),
+    re.compile(r"(^|/)(AGENTS|CLAUDE)\.md$|(^|/)\.(agents|claude|codex|cursor)/"),
 ]
 
 REPO_QUERY = """
@@ -86,6 +94,9 @@ query($owner: String!, $repo: String!) {
     contributingMd: object(expression: "HEAD:CONTRIBUTING.md") {
       ... on Blob { oid }
     }
+    workflows: object(expression: "HEAD:.github/workflows") {
+      ... on Tree { oid }
+    }
   }
 }
 """
@@ -101,7 +112,7 @@ query($owner: String!, $repo: String!, $branch: String!) {
 """
 
 PRS_QUERY = """
-query($owner: String!, $repo: String!, $first: Int!, $after: String) {
+query($owner: String!, $repo: String!, $viewer: String!, $first: Int!, $after: String) {
   repository(owner: $owner, name: $repo) {
     pullRequests(
       states: OPEN
@@ -153,6 +164,19 @@ query($owner: String!, $repo: String!, $first: Int!, $after: String) {
             }
           }
         }
+        timelineItems(last: 50, itemTypes: CROSS_REFERENCED_EVENT) {
+          nodes {
+            ... on CrossReferencedEvent {
+              source {
+                ... on PullRequest {
+                  title
+                  url
+                  state
+                }
+              }
+            }
+          }
+        }
         files(first: 100) {
           nodes {
             path
@@ -160,16 +184,37 @@ query($owner: String!, $repo: String!, $first: Int!, $after: String) {
             deletions
           }
         }
-        reviews(last: 50) {
+        lastEditedAt
+        editor {
+          __typename
+          login
+        }
+        viewerReviews: reviews(last: 20, author: $viewer) {
           nodes {
-            author {
-              login
-            }
             state
             submittedAt
+            bodyText
             commit {
               oid
             }
+          }
+        }
+        reviews(last: 50) {
+          nodes {
+            author {
+              __typename
+              login
+            }
+            submittedAt
+          }
+        }
+        comments(last: 50) {
+          nodes {
+            author {
+              __typename
+              login
+            }
+            createdAt
           }
         }
         commits(last: 1) {
@@ -178,14 +223,28 @@ query($owner: String!, $repo: String!, $first: Int!, $after: String) {
               oid
               statusCheckRollup {
                 state
-                contexts(first: 50) {
+                contexts(first: 100) {
+                  totalCount
                   nodes {
                     __typename
                     ... on CheckRun {
                       name
                       status
                       conclusion
+                      startedAt
                       detailsUrl
+                      checkSuite {
+                        id
+                        app {
+                          id
+                        }
+                        workflowRun {
+                          event
+                          workflow {
+                            id
+                          }
+                        }
+                      }
                     }
                     ... on StatusContext {
                       context
@@ -257,20 +316,51 @@ def is_bot_author(author: dict[str, Any] | None) -> bool:
     return typename == "Bot" or login.endswith("[bot]") or login in KNOWN_BOT_LOGINS
 
 
-def summarize_checks(commit_node: dict[str, Any] | None, action_required_runs: list[dict[str, Any]]) -> dict[str, Any]:
+def workflow_run(check: dict[str, Any]) -> dict[str, Any] | None:
+    """The workflow run that a check belongs to, or nothing for a check of another app."""
+    return (check.get("checkSuite") or {}).get("workflowRun")
+
+
+def latest_checks(contexts: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Leave out the checks of a run that a later run of the same workflow has replaced.
+
+    GitHub lists both. Comparing the names of the checks is not enough: a run that was cancelled early
+    leaves names such as "Build (${{ matrix.target }})", which no later run has.
+    """
+
+    def source(check: dict[str, Any]) -> tuple[Any, ...]:
+        run = workflow_run(check)
+        if run:
+            return run["workflow"]["id"], run["event"]
+        return (check["checkSuite"]["app"] or {}).get("id"), check["name"]
+
+    def suite(check: dict[str, Any]) -> str:
+        return check["checkSuite"]["id"]
+
+    def started(check: dict[str, Any]) -> str:
+        return check.get("startedAt") or "9"  # Not started yet, so later than all others.
+
+    runs = [ctx for ctx in contexts if ctx.get("__typename") == "CheckRun"]
+    began = {suite(run): started(run) for run in sorted(runs, key=started, reverse=True)}
+    latest = {source(run): suite(run) for run in sorted(runs, key=lambda run: began[suite(run)])}
+    return [ctx for ctx in contexts if ctx.get("__typename") != "CheckRun" or latest[source(ctx)] == suite(ctx)]
+
+
+def summarize_checks(
+    commit_node: dict[str, Any] | None, action_required_runs: list[dict[str, Any]], has_workflows: bool
+) -> dict[str, Any]:
     rollup = (commit_node or {}).get("statusCheckRollup") or {}
     rollup_state = rollup.get("state")
-    contexts = ((rollup.get("contexts") or {}).get("nodes")) or []
+    all_contexts = [ctx for ctx in ((rollup.get("contexts") or {}).get("nodes")) or [] if ctx]
+    unseen = ((rollup.get("contexts") or {}).get("totalCount") or 0) - len(all_contexts)
+    contexts = latest_checks(all_contexts)
 
     failing: list[dict[str, Any]] = []
-    cancelled: list[str] = []
     pending: list[str] = []
     passed = 0
     action_req_checks: list[dict[str, Any]] = []
 
     for ctx in contexts:
-        if not ctx:
-            continue
         typename = ctx.get("__typename")
         if typename == "CheckRun":
             name = ctx.get("name") or ""
@@ -283,8 +373,6 @@ def summarize_checks(commit_node: dict[str, Any] | None, action_required_runs: l
                 pending.append(name)
             elif conclusion in {"SUCCESS", "NEUTRAL", "SKIPPED"}:
                 passed += 1
-            elif conclusion == "CANCELLED":
-                cancelled.append(name)
             else:
                 failing.append({"name": name, "conclusion": conclusion, "url": url})
         elif typename == "StatusContext":
@@ -304,16 +392,12 @@ def summarize_checks(commit_node: dict[str, Any] | None, action_required_runs: l
         summary_state = "FAILING"
     elif pending:
         summary_state = "PENDING"
-    elif cancelled and passed == 0:
-        summary_state = "FAILING"
-    elif passed > 0 or rollup_state == "SUCCESS":
-        summary_state = "GREEN"
-    elif rollup_state in {"FAILURE", "ERROR"}:
-        summary_state = "FAILING"
-    elif rollup_state in {"PENDING", "EXPECTED"}:
-        summary_state = "PENDING"
+    elif unseen > 0 and rollup_state != "SUCCESS":
+        summary_state = "PENDING" if rollup_state in {"PENDING", "EXPECTED"} else "FAILING"
+    elif not passed or (has_workflows and not any(workflow_run(ctx) for ctx in contexts)):
+        summary_state = "NONE"  # A review bot's check says nothing about the build and the tests.
     else:
-        summary_state = "NONE"
+        summary_state = "GREEN"
 
     return {
         "state": summary_state,
@@ -321,88 +405,75 @@ def summarize_checks(commit_node: dict[str, Any] | None, action_required_runs: l
         "passedCount": passed,
         "pendingCount": len(pending),
         "pending": pending[:10],
-        "cancelledCount": len(cancelled),
-        "failing": failing if failing else ([{"name": c, "conclusion": "CANCELLED"} for c in cancelled[:5]] if summary_state == "FAILING" else []),
+        "failing": failing,
+        "unseenCount": max(unseen, 0),
         "actionRequiredRuns": action_required_runs,
     }
 
 
-def fetch_action_required_runs(
-    owner: str, repo: str, pr_shas: set[str], fork_shas_without_checks: set[str]
-) -> dict[str, list[dict[str, Any]]]:
-    """Find workflow runs waiting for fork approval, keyed by head_sha."""
+def fetch_action_required_runs(owner: str, repo: str) -> dict[str, list[dict[str, Any]]]:
+    """Find workflow runs waiting for fork approval, keyed by head_sha. GitHub keeps them for 30 days."""
+    url = f"repos/{owner}/{repo}/actions/runs?status=action_required&per_page=100"
+    proc = run_gh(["api", "--paginate", url, "--jq", ".workflow_runs[]"], check=False)
+    if proc.returncode != 0:
+        if "HTTP 404" in proc.stderr:  # No workflows here.
+            return {}
+        raise RuntimeError(f"cannot tell which runs wait for approval: {proc.stderr.strip()}")
     runs_by_sha: dict[str, list[dict[str, Any]]] = {}
-    seen_run_ids: set[int] = set()
-
-    def collect(endpoint: str) -> None:
-        proc = run_gh(["api", endpoint], check=False)
-        if proc.returncode != 0:
-            return
-        try:
-            data = json.loads(proc.stdout)
-        except json.JSONDecodeError:
-            return
-        for run in data.get("workflow_runs") or []:
-            run_id = run.get("id")
-            if run_id in seen_run_ids:
-                continue
-            status = (run.get("status") or "").lower()
-            conclusion = (run.get("conclusion") or "").lower()
-            head_sha = run.get("head_sha") or ""
-            if head_sha not in pr_shas:
-                continue
-            if status == "action_required" or conclusion == "action_required":
-                seen_run_ids.add(run_id)
-                runs_by_sha.setdefault(head_sha, []).append(
-                    {
-                        "id": run_id,
-                        "name": run.get("name"),
-                        "path": run.get("path"),
-                        "event": run.get("event"),
-                        "status": run.get("status"),
-                        "conclusion": run.get("conclusion"),
-                        "htmlUrl": run.get("html_url"),
-                        "createdAt": run.get("created_at"),
-                    }
-                )
-
-    # Fast single call catches recent action_required runs across the repo.
-    collect(f"/repos/{owner}/{repo}/actions/runs?status=action_required&per_page=100")
-
-    # Fallback per-SHA lookup for older fork PRs whose runs may have scrolled past 100.
-    for sha in sorted(fork_shas_without_checks):
-        if sha not in runs_by_sha:
-            collect(f"/repos/{owner}/{repo}/actions/runs?head_sha={sha}&per_page=30")
-
+    for run in map(json.loads, proc.stdout.splitlines()):
+        runs_by_sha.setdefault(run["head_sha"], []).append(
+            {
+                "id": run["id"],
+                "name": run["name"],
+                "path": run["path"],
+                "event": run["event"],
+                "htmlUrl": run["html_url"],
+                "createdAt": run["created_at"],
+            }
+        )
     return runs_by_sha
 
 
-def summarize_viewer_review(reviews: list[dict[str, Any]], viewer_login: str, head_oid: str) -> dict[str, Any]:
-    viewer_lower = viewer_login.lower()
+def settle_mergeable(owner: str, repo: str, prs: list[dict[str, Any]]) -> None:
+    """Ask again where conflicts are UNKNOWN: GitHub only starts to look for them when somebody asks."""
+    for wait in (1, 2, 4):
+        unknown = [pr for pr in prs if pr["mergeable"] == "UNKNOWN"]
+        if not unknown:
+            return
+        time.sleep(wait)
+        fields = " ".join(
+            f"pr{pr['number']}: pullRequest(number: {pr['number']}) {{ mergeable mergeStateStatus }}" for pr in unknown
+        )
+        query = f"query($owner: String!, $repo: String!) {{ repository(owner: $owner, name: $repo) {{ {fields} }} }}"
+        answer = gh_graphql(query, {"owner": owner, "repo": repo})["repository"]
+        for pr in unknown:
+            pr.update(answer[f"pr{pr['number']}"])
+
+
+def summarize_viewer_review(pr: dict[str, Any], viewer_login: str) -> dict[str, Any] | None:
+    """The viewer's latest review, and what others did after the last thing the viewer said."""
+    # An answer in a review thread is a review too, for GitHub: a comment without a text of its own.
     mine = [
         r
-        for r in reviews
-        if r
-        and r.get("author")
-        and (r["author"].get("login") or "").lower() == viewer_lower
-        and (r.get("state") or "").upper() != "PENDING"
+        for r in pr["viewerReviews"]["nodes"]
+        if r["state"] != "PENDING" and (r["state"] != "COMMENTED" or r["bodyText"])
     ]
     if not mine:
-        return {
-            "hasReviewed": False,
-            "reviewedCurrentHead": False,
-            "latestState": None,
-            "latestCommitOid": None,
-            "latestSubmittedAt": None,
-        }
-    latest = mine[-1]
-    commit_oid = (latest.get("commit") or {}).get("oid")
+        return None
+    said = [(r["submittedAt"], r["author"]) for r in pr["reviews"]["nodes"] if r["submittedAt"]]
+    said += [(c["createdAt"], c["author"]) for c in pr["comments"]["nodes"]]
+    if pr["lastEditedAt"]:
+        said.append((pr["lastEditedAt"], pr["editor"]))
+    people = [(when, (author or {}).get("login") or "ghost") for when, author in said if not is_bot_author(author)]
+    last_word = max([mine[-1]["submittedAt"], *(when for when, who in people if who == viewer_login)])
+    replies_by = sorted({who for when, who in people if when > last_word})
+    commit_oid = (mine[-1].get("commit") or {}).get("oid")
     return {
-        "hasReviewed": True,
-        "reviewedCurrentHead": commit_oid == head_oid,
-        "latestState": latest.get("state"),
-        "latestCommitOid": commit_oid,
-        "latestSubmittedAt": latest.get("submittedAt"),
+        "state": mine[-1]["state"],
+        "commitOid": commit_oid,
+        "submittedAt": mine[-1]["submittedAt"],
+        "since": "commits" if commit_oid != pr["headRefOid"] else "replies" if replies_by else "nothing",
+        "repliesBy": replies_by,
     }
 
 
@@ -414,24 +485,13 @@ def detect_sensitive_paths(paths: list[str]) -> list[str]:
     return hits
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(description="Fetch open PR triage queue for a GitHub repository.")
-    parser.add_argument("repo", nargs="?", help="owner/repo or GitHub repo URL (defaults to current git repo)")
-    parser.add_argument("--limit", type=int, default=100, help="Maximum open PRs to fetch (default: 100)")
-    args = parser.parse_args()
-
-    try:
-        owner, repo = parse_repo_arg(args.repo)
-        repo_data = gh_graphql(REPO_QUERY, {"owner": owner, "repo": repo})
-    except RuntimeError as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        return 1
-
+def fetch(repo_arg: str | None, limit: int) -> dict[str, Any]:
+    owner, repo = parse_repo_arg(repo_arg)
+    repo_data = gh_graphql(REPO_QUERY, {"owner": owner, "repo": repo})
     viewer_login = (repo_data.get("viewer") or {}).get("login") or ""
     repo_info = repo_data.get("repository")
     if not repo_info:
-        print(f"error: repository {owner}/{repo} not found or inaccessible", file=sys.stderr)
-        return 1
+        raise RuntimeError(f"repository {owner}/{repo} not found or inaccessible")
 
     default_branch = ((repo_info.get("defaultBranchRef") or {}).get("name")) or "main"
 
@@ -447,13 +507,13 @@ def main() -> int:
     raw_prs: list[dict[str, Any]] = []
     total_open = 0
     cursor: str | None = None
-    remaining = max(1, args.limit)
+    remaining = max(1, limit)
 
     while remaining > 0:
         batch_size = min(50, remaining)
         page = gh_graphql(
             PRS_QUERY,
-            {"owner": owner, "repo": repo, "first": batch_size, "after": cursor},
+            {"owner": owner, "repo": repo, "viewer": viewer_login, "first": batch_size, "after": cursor},
         )
         pr_conn = (page.get("repository") or {}).get("pullRequests") or {}
         total_open = pr_conn.get("totalCount", 0)
@@ -465,18 +525,9 @@ def main() -> int:
             break
         cursor = page_info.get("endCursor")
 
-    pr_shas = {pr["headRefOid"] for pr in raw_prs if pr.get("headRefOid")}
-    fork_shas_without_checks: set[str] = set()
-    for pr in raw_prs:
-        if not pr.get("isCrossRepository") or pr.get("isDraft"):
-            continue
-        commits = ((pr.get("commits") or {}).get("nodes")) or []
-        rollup = ((commits[-1].get("commit") if commits else {}) or {}).get("statusCheckRollup")
-        contexts = ((rollup or {}).get("contexts") or {}).get("nodes") or []
-        if not contexts and pr.get("headRefOid"):
-            fork_shas_without_checks.add(pr["headRefOid"])
-
-    action_req_by_sha = fetch_action_required_runs(owner, repo, pr_shas, fork_shas_without_checks)
+    settle_mergeable(owner, repo, raw_prs)
+    from_forks = any(pr["isCrossRepository"] for pr in raw_prs)
+    action_req_by_sha = fetch_action_required_runs(owner, repo) if from_forks else {}
 
     formatted_prs: list[dict[str, Any]] = []
     for pr in raw_prs:
@@ -490,10 +541,7 @@ def main() -> int:
 
         commits = ((pr.get("commits") or {}).get("nodes")) or []
         head_commit = commits[-1].get("commit") if commits else None
-        ci = summarize_checks(head_commit, action_req_by_sha.get(head_oid, []))
-
-        reviews = ((pr.get("reviews") or {}).get("nodes")) or []
-        viewer_review = summarize_viewer_review(reviews, viewer_login, head_oid)
+        ci = summarize_checks(head_commit, action_req_by_sha.get(head_oid, []), bool(repo_info["workflows"]))
 
         files = ((pr.get("files") or {}).get("nodes")) or []
         file_paths = [f["path"] for f in files if f and f.get("path")]
@@ -509,6 +557,9 @@ def main() -> int:
             for iss in (((pr.get("closingIssuesReferences") or {}).get("nodes")) or [])
             if iss
         ]
+
+        mentions = [event["source"] for event in pr["timelineItems"]["nodes"] if event]
+        mentioned_by_merged = {m["url"]: m["title"] for m in mentions if m.get("state") == "MERGED"}
 
         formatted_prs.append(
             {
@@ -541,8 +592,9 @@ def main() -> int:
                 "sensitivePaths": detect_sensitive_paths(file_paths),
                 "labels": [l["name"] for l in (((pr.get("labels") or {}).get("nodes")) or []) if l],
                 "linkedIssues": closing_issues,
+                "mentionedByMerged": [{"url": url, "title": title} for url, title in mentioned_by_merged.items()],
                 "ci": ci,
-                "viewerReview": viewer_review,
+                "viewerReview": summarize_viewer_review(pr, viewer_login),
             }
         )
 
@@ -554,7 +606,7 @@ def main() -> int:
     if repo_info.get("rebaseMergeAllowed"):
         allowed_merge_methods.append("rebase")
 
-    output = {
+    return {
         "viewer": viewer_login,
         "repository": {
             "nameWithOwner": repo_info["nameWithOwner"],
@@ -578,6 +630,18 @@ def main() -> int:
         "pullRequests": formatted_prs,
     }
 
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Fetch open PR triage queue for a GitHub repository.")
+    parser.add_argument("repo", nargs="?", help="owner/repo or GitHub repo URL (defaults to current git repo)")
+    parser.add_argument("--limit", type=int, default=100, help="Maximum open PRs to fetch (default: 100)")
+    args = parser.parse_args()
+
+    try:
+        output = fetch(args.repo, args.limit)
+    except RuntimeError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
     print(json.dumps(output, indent=2))
     return 0
 
