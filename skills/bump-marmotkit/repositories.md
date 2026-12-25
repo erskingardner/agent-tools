@@ -61,8 +61,9 @@ point a bump there.
 
 - Each candidate has its own branch and pull request, opened even while an older
   one is open. A repair on the older one does not come along. Look there first.
-- A bump that only moves the pin merges itself after CI's full tier. One that
-  is still open needs you: a check failed, or the description names something
+- The bump workflow is meant to merge a bump that only moves the pin, once CI's
+  full tier has passed. One that is still open needs you: a check failed, the
+  pull request's own run is held (see below), or the description names something
   "to finish by hand", such as MDK's `[patch]` entries, which move together
   with the pin.
 - The pin is only a commit. The commit titles on MDK's `rc-meta` branch say
@@ -78,8 +79,11 @@ point a bump there.
 - GitHub leaves a run that was started by hand out of the pull request's checks,
   so `gh pr checks` shows neither the full tier nor its failure. The script of
   step 1 lists it, and `gh run list --workflow ci.yml --commit <sha>` finds it.
-- While the bot's commit is still the last one, only the full tier counts, which
-  the bot started. The pull request's own run is held (`action_required`).
+- While the bot's commit is still the last one, the pull request's own run is
+  held (`action_required`), and GitHub refuses every merge until that run has
+  passed too, whatever the full tier says. Approve it at once, so that both go on
+  side by side: `gh api -X POST
+  repos/marmot-protocol/marmot-agents/actions/runs/<run id>/approve`.
 - `tools/ci/check_pr_trailers.py` checks the trailers your commit needs. They
   must be true for this candidate, also on a repair you cherry-picked.
 - After one review round and a green full tier you may merge a repair without

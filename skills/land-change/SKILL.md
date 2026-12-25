@@ -41,8 +41,9 @@ ready, merge it without asking (step 7). Stop before the merge and report
   alone does not say so;
 - the repository rules want it, and the user has not told you to merge;
 - the repository is neither the user's nor their team's: its maintainers merge;
-- the merge itself starts a release that cannot be taken back, such as an app
-  build or a published package, and the user has not asked for that release.
+- the merge itself starts a release that cannot be taken back, such as a
+  production build of an app or a published package, and the user has not asked
+  for that release.
 
 Some things stop you either way: a question that only the user can answer, a
 review that does not converge (step 3), a failure you cannot classify or a
