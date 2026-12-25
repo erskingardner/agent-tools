@@ -72,10 +72,10 @@ just before you answer.
 ## 3. Do what is yours
 
 If something of this thread is stuck and you know what to do, do it now and say so
-in the answer: merge your pull request that is ready, answer a sub-session, start
-a check again that failed for no fault of the change, watch a pull request that
-nobody watches. Go on with what the user has approved instead of asking again, but
-do not start anything new because of the question.
+in the answer: go on with your own pull request as `land-change` says, answer a
+sub-session, start a check again that failed for no fault of the change, watch a
+pull request that nobody watches. Go on with what the user has approved instead of
+asking again, but do not start anything new because of the question.
 
 What belongs to another session stays alone. Say what you found. If the user then
 answers a question of that session, pass the answer on to it (`t3_thread_send`).
