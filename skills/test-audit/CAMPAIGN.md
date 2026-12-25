@@ -4,8 +4,9 @@ A campaign audits the whole test surface of one package or subsystem: a
 crate, a module tree, a service. The gate, junk patterns, retention bar and
 evidence rules in [SKILL.md](SKILL.md) apply to every step. This file adds
 the order of work. Meet each step's completion criterion before starting the
-next. Stack-specific commands are in `references/` (for Rust,
-[references/rust.md](references/rust.md)).
+next. Stack-specific commands are in `references/`, for
+[Rust](references/rust.md), [Swift](references/swift.md) and
+[Kotlin](references/kotlin.md).
 
 ## 1. Baseline
 

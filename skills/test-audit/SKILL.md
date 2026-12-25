@@ -43,6 +43,8 @@ this skill, they win.
 Then read the stack reference for the language:
 
 - Rust: [references/rust.md](references/rust.md)
+- Swift, with or without Xcode: [references/swift.md](references/swift.md)
+- Kotlin and Android: [references/kotlin.md](references/kotlin.md)
 - Other stacks: apply the same ideas with the stack's own runner, coverage
   tool and test-only build flags.
 
@@ -89,6 +91,11 @@ check the [retention bar](#retention-bar) first.
   which error. They pass on any failure, including the wrong guard. Match the
   variant the intended guard produces and, where several guards share a
   variant, its message.
+- **Negatives before the work ran.** "Not called" or "still empty", asserted
+  while the task, timer or posted callback has not had its turn. It passes with
+  the guard removed. Let the work run first.
+- **Assertions nobody waits for.** An assertion in a thread, task or callback
+  that the test does not await. When it fails, the test has already passed.
 - **Unreachable rejections.** A negative case whose input the production path
   never produces, or that a sibling guard rejects first.
 - **Mocks supplying the asserted behavior.** A mock network, clock or
@@ -211,8 +218,10 @@ repository.
 ## Validation and report
 
 - Run the owner's tests and its siblings, then the repo's verification steps
-  for each package you touched. Lint every test target with all flags on: it
-  catches imports and private helpers a deletion orphans.
+  for each package you touched. Check how many tests ran: some runners pass
+  when a filter matches nothing, others skip what they ran before. Lint every
+  test target with all flags on: it catches imports and private helpers a
+  deletion orphans.
 - Update everything that names tests or test files. Grep the whole repository
   for every old name: runner config and overrides, every CI workflow (nightly
   jobs often pin exact names), task-runner filters, `scripts/`, test
