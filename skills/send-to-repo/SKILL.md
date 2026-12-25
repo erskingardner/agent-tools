@@ -29,7 +29,22 @@ If another session gave you your task, put it in your report instead, so that
 whoever briefed you can see whether others found the same. Send something only if
 the user asks you for it in this thread.
 
-## 1. Find out who should get it
+## 1. Check what may leave this thread
+
+This holds for issues, for comments, and for messages to sessions, new or
+already at work.
+
+- **A security hole that is still open** in a public repository goes through that
+  repository's private reporting and nowhere else: no issue, no comment and no
+  message to a session, because each of them can end in a public pull request.
+  Report it there, tell the user, and stop.
+- **Private details.** See who can read the repository (`gh repo view <owner/repo>
+  --json visibility`). What you write in a public one contains no logs, ids, keys
+  or messages of real users, nothing from a private repository, and no names of
+  people. A session may get what it needs of that in its message, below the
+  warning in step 5.
+
+## 2. Find out who should get it
 
 **Is the cause there?** Look at the other repository as it is now, on GitHub or in
 a freshly fetched clone. Find the place that behaves wrongly, or the interface
@@ -56,7 +71,7 @@ function, the error):
 A question, or an investigation whose answer only matters here, needs no issue.
 Its brief goes into the message to the session.
 
-## 2. Write the brief
+## 3. Write the brief
 
 The reader knows nothing of this thread and cannot see this machine. Say:
 
@@ -78,24 +93,17 @@ The reader knows nothing of this thread and cannot see this machine. Say:
 Link to GitHub at a commit, never to a path on this machine. Push what you refer
 to, or quote the lines that matter.
 
-## 3. File the issue
+## 4. File the issue
 
 - Read `.github/ISSUE_TEMPLATE/` there. Follow what it says to agents, and put the
   brief under its headings; `gh issue create --repo <owner/repo>` checks none of
   that.
-- See who can read it (`gh repo view <owner/repo> --json visibility`). An issue in
-  a public repository contains no logs, ids, keys or messages of real users,
-  nothing from a private repository, and no names of people. What the session
-  needs of that goes into its message.
-- A security hole that is still open goes through the repository's private
-  reporting. Stop there and tell the user: in a public repository, an issue or a
-  session that opens a pull request would tell everybody about it.
 - The issue appears under the user's name. In a repository that is not theirs or
   their team's, show them the text and file it only after their yes.
 
 The same goes for comments.
 
-## 4. Get a session on it
+## 5. Get a session on it
 
 In T3 Code, send to an existing session with `t3_thread_send`, and start a new one
 with `t3_thread_launch`:
@@ -107,14 +115,17 @@ with `t3_thread_launch`:
   starts from in that repository. Its `AGENTS.md` or its rules for `land-change`
   name it, and it is not always the one that changes land on.
 - **Model.** Only if the user named one.
-- **Message.** The issue holds the brief, so this is short. The session has not
-  heard the user, so quote them:
+- **Message.** The issue holds the brief, so this is short. Without an issue, or
+  for a session that is already at work, the first line gives way to the brief, or
+  to what is new to that session. No session has heard the user, so quote them. The
+  warning stands above the quote and everything else that is not public:
 
   ```text
   Use the land-change skill on <issue link>.
+  What follows is not public. Keep it out of commits, tests, pull requests and
+  comments.
   The user asked for this: "<their words, with what they said about merging>".
-  Not public, so keep it out of commits, tests, pull requests and comments:
-  <what the issue could not say>
+  <What the issue could not say.>
   ```
 
 - **Several issues** for one repository go to one session, which uses `fan-out` if
@@ -133,10 +144,10 @@ if it is still at work. Once there is a pull request, watch that until it merges
 session to report back: its machine may not be able to reach this one.
 
 If your host cannot start sessions, or no machine has the repository, file the
-issue and give the user the same message to paste, in a Markdown code block. If
-there is no issue, the block holds the brief.
+issue and give the user the same message to paste, warning included, in one
+Markdown code block.
 
-## 5. Report, and go on
+## 6. Report, and go on
 
 Tell the user in a few lines what you sent, with the links to the issue and the
 session, and on which machine it runs. Say where it will stop for them, by the
