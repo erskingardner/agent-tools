@@ -144,8 +144,8 @@ often hides the next.
 
 ## 6. Merge, or hand over
 
-Merge it yourself (squash, `--match-head-commit <sha>`) only if all of this is
-true:
+Merge it yourself (squash, `--match-head-commit <sha>`, no `--delete-branch`)
+only if all of this is true:
 
 - it pins the candidate you looked at, and has no conflicts;
 - every check passed on its head;
@@ -158,6 +158,10 @@ true:
 In every other case it waits for a person. Say on the pull request, in a few
 lines, what changed for the app, what you repaired, and the one question that
 is left. "Ready. Shall I merge it?" is one too.
+
+GitHub deletes the merged branch by itself. With `--delete-branch`, `gh` would
+also remove the worktree of an earlier session that still has the bump branch
+checked out, and with it a repair that was never pushed.
 
 After a merge, close the older bump pull requests that this one replaces, with
 a link to it.
