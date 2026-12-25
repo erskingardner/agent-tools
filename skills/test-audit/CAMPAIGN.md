@@ -199,15 +199,15 @@ and every consolidated contract has a caught mutation.
 
 ## 8. Land
 
-One lane per PR, through the `land-change` skill, which stops at a ready PR.
-A lane is a diff a reviewer can read whole; a package-wide diff is not. The
-shared-harness PR goes first: ask the user to merge it before you cut lane
+One lane per PR, through the `land-change` skill, which also says whether you
+merge it. A lane is a diff a reviewer can read whole; a package-wide diff is
+not. The shared-harness PR goes first: it has to be merged before you cut lane
 branches, since every lane builds on it. Lanes that touch disjoint files can
 be reviewed and made ready together; rebase a lane onto the default branch
 when one it overlaps merges first.
 
-Done when every lane PR is ready, and the user has been told which order to
-merge them in.
+Done when every lane PR has merged, or is ready and the user has been told
+which order to merge them in.
 
 ## 9. Product defects
 

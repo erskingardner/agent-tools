@@ -1,14 +1,14 @@
 ---
 name: land-change
 description: >-
-  Take a change from an issue or a request to a merged PR, or to one that is
-  ready to merge: confirm the issue is real and not a symptom of a deeper
-  cause, build it test-first, verify locally, get two independent cross-model
-  reviews of the local diff, open the PR, and bring it to green CI with no
-  conflicts. Merges when the user asks to land, ship or merge, or when the
-  repository's rules say to; otherwise stops and reports. Use when asked to
-  fix an issue ("fix #123", an issue URL), build and ship a change, land, open
-  a PR for, enqueue, or merge a change, or answer the review comments on it.
+  Take a change from an issue or a request to a merged PR: confirm the issue is
+  real and not a symptom of a deeper cause, build it test-first, verify
+  locally, get two independent cross-model reviews of the local diff, open the
+  PR, bring it to green CI with no conflicts, and merge it. Stops at a PR that
+  is ready to merge when the user or the repository's rules want to see it
+  first. Use when asked to fix an issue ("fix #123", an issue URL), build and
+  ship a change, land, open a PR for, enqueue, or merge a change, or answer the
+  review comments on it.
 user-invocable: true
 ---
 
@@ -33,17 +33,20 @@ the user to run `gh auth login`.
 
 ## Merge, or stop at a ready PR
 
-Decide before you build, because it decides where you end:
+Decide before you build, because it decides where you end. Once the PR is
+ready, merge it without asking (step 7). Stop before the merge and report
+(step 6) only if
 
-1. Go by what the user said. "Land", "ship" and "merge" mean merge it
-   (step 7). "Open a PR", "don't merge" and "let me review it first" mean
-   stop once the PR is ready (step 6).
-2. If they did not say, go by the repository rules.
-3. If those do not say either, stop once the PR is ready.
+- the user wants that: "don't merge", "let me review it first". "Open a PR"
+  alone does not say so;
+- the repository rules want it, and the user has not told you to merge;
+- the repository is neither the user's nor their team's: its maintainers merge;
+- the merge itself starts a release that cannot be taken back, such as an app
+  build or a published package, and the user has not asked for that release.
 
-Some things stop you either way: a review that does not converge (step 3), a
-failure you cannot classify or a second flake, and a human review that blocks
-the merge (step 5).
+Some things stop you either way: a question that only the user can answer, a
+review that does not converge (step 3), a failure you cannot classify or a
+second flake, and a human review that blocks the merge (step 5).
 
 ## 0. Start from an issue
 

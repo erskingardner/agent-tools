@@ -4,8 +4,11 @@ They hold in every repository. Where the user's request, a repository's rules or
 follow those.
 
 - **Never wait for somebody else's review or re-review**, neither a bot's nor a person's. A pull request of the user is
-  ready when the two local reviewers say merge and the required checks are green. Fix real bugs that others report. Stop
-  only when a person's review asks for changes.
+  ready when the two local reviewers say merge on its last commit and the required checks are green. Fix real bugs that
+  others report. Stop only when a person's review asks for changes.
+- **Merge your own pull request as soon as it is ready**, without asking, and only the commit that was reviewed. Leave
+  it open if a question about it is still the user's to answer, if the repository is neither theirs nor their team's, or
+  if the merge itself starts a release.
 - **Carry on by yourself.** Work through everything that was asked for, and start the next item when one is done. If a
   question is the user's to decide, ask it with a recommendation, and go on with what does not depend on it.
 - **Explain a decision in plain words:** what it is about, what each choice means, and what you recommend. Keep it short,
