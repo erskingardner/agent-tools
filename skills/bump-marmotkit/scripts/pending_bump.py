@@ -13,7 +13,8 @@ there is not, and 2 if it could not find out.
          after 12 hours. When the repository's own bump workflow has not looked at
          a new candidate yet, it starts that workflow. When it has not been able
          to ask GitHub for a day, it says yes once, so that an agent finds out why.
---done   Nothing is left for an agent to do for this candidate, merged or not.
+--done   Nothing is left for an agent to do for this candidate in the pull request
+         that is open now, if there is one. The next pull request counts anew.
 
 Works with Python 3.9, which is what a scheduler finds on a Mac.
 """
@@ -120,6 +121,10 @@ class Seen(NamedTuple):
     base: str  # the branch the pin moves on
     pin: str  # the text of the pin file there
     proposals: list  # open pull requests that move the pin; one for the newest candidate comes first
+
+    def job(self) -> list:
+        """What an agent would be started for: this candidate, in this pull request."""
+        return [self.version, self.proposals[0]["number"] if self.proposals else None]
 
 
 def look(name: str) -> Seen:
@@ -254,10 +259,11 @@ def checks_on(commit: dict) -> list[Check]:
                 name = f"{run['workflow']['name']} / {name} ({run['event']})"
         if result in (None, "PENDING", "EXPECTED"):
             outcome = "running"
+            order = when(started) if started else float("inf")  # one that waits for a runner is the newest
         else:
             outcome = "passed" if result in ("SUCCESS", "NEUTRAL", "SKIPPED") else "failed"
+            order = when(started or moved)
         check = Check(name, outcome, when(moved), node["url"] or "")
-        order = when(started) if started else float("inf")  # one that waits for a runner is the newest
         if name not in newest or newest[name][0] <= order:
             newest[name] = (order, check)
     return [check for _, check in sorted(newest.values(), key=lambda pair: pair[1].name)]
@@ -278,7 +284,8 @@ class Memory:
         home = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
         self.path = home / "agent-tools/bump-marmotkit" / f"{name.replace('/', '-')}.json"
         self.looked = self.started = 0.0  # when it last saw an answer, and when it last started an agent
-        self.candidate = self.done = ""  # what that agent was for, and what agents are done with
+        self.candidate = ""  # what that agent was for
+        self.done: list = []  # the job that an agent finished last
         try:
             vars(self).update(json.loads(self.path.read_text()), path=self.path)
         except (OSError, ValueError):
@@ -308,7 +315,7 @@ def gate(name: str, now: float) -> bool:
         return True
     memory = Memory(name)  # not earlier: an agent may have said --done while GitHub was answering
     memory.save(looked=now)
-    if todo == "act" and memory.done == seen.version:
+    if todo == "act" and memory.done == seen.job():
         todo, why = "wait", f"an agent is done with {seen.version}"
     elif todo == "act" and now - memory.started < AGENT_HAS:
         todo, why = "wait", f"an agent has been on {memory.candidate} since {clock(memory.started)}"
@@ -341,22 +348,22 @@ def main() -> int:
     name = args.repository or this_repository()
     if name not in REPOS:
         parser.error(f"{name} is not one of {', '.join(REPOS)}")
+    finished = VERSION.search(args.done or "")
+    if args.done and not finished:
+        parser.error(f"{args.done} is not a release candidate")
     now = time.time()
-    if args.done:
-        version = VERSION.search(args.done)
-        if not version:
-            parser.error(f"{args.done} is not a release candidate")
-        Memory(name).save(done=version.group(), started=0.0)
-        print(f"Noted: nothing is left to do for {version.group()} in {name}")
-        return 0
     if args.gate:
         return 0 if gate(name, now) else 1
     try:
-        _, todo, why = find_out(name, now)
+        seen, todo, why = find_out(name, now)
     except CannotTell as error:
         print(f"Could not find out: {error}")
         return 2
     memory = Memory(name)
+    if finished:
+        memory.save(done=[finished.group(), seen.job()[1]], started=0.0)
+        print(f"Noted: an agent is done with {finished.group()}")
+        return 0
     if now - memory.started < AGENT_HAS:
         print(f"The schedule started an agent for {memory.candidate} at {clock(memory.started)}")
     print(f"{todo}: {why}")

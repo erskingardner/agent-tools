@@ -38,10 +38,11 @@ point a bump there.
 ## whitenoise-android
 
 - Each candidate has its own branch, and the workflow opens no pull request
-  while an older one is open. If the open one is for an older candidate and is
-  not ready to merge, close it, which retires that version, start the workflow
-  again (`gh workflow run marmotkit-rc-bump.yml --ref develop`), and carry the
-  repairs over.
+  while an older one is open. If the older one is ready to merge, finish that
+  one: step 6 applies to it, and the newest candidate follows once it is merged.
+  Otherwise close it, which retires its version, start the workflow again (`gh
+  workflow run marmotkit-rc-bump.yml --ref develop`), and carry the repairs
+  over.
 - The pull request opens as a draft, and a draft runs only the fast checks.
 - Follow `docs/updating-marmotkit.md`: what to read before you apply a pin, and
   what evidence the pull request needs when the ZIP does not list its features.

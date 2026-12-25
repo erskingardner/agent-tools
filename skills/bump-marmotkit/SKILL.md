@@ -161,8 +161,9 @@ is left. "Ready. Shall I merge it?" is one too.
 After a merge, close the older bump pull requests that this one replaces, with
 a link to it.
 
-Whether it merged or waits for somebody, say that you are done with the
-candidate, or the schedule sends another agent after 12 hours:
+Whether it merged, waits for somebody or never got a pull request, say that you
+are done, or the schedule sends another agent after 12 hours. Name the newest
+candidate that the script showed you:
 
 ```sh
 python3 /abs/path/bump-marmotkit/scripts/pending_bump.py --done <version>
