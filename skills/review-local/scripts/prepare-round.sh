@@ -4,11 +4,13 @@
 # the notes, the rules, the guidelines and the prompt, and an output directory
 # no reviewer is given.
 #
-# usage: prepare-round.sh <seat-a> [<seat-b>] --round n [--arbiter]
-#                         [--arbiter-approved | --user-approved]
+# usage: prepare-round.sh <seat-a> [<seat-b>] --round n [--role general | proof]
+#                         [--arbiter] [--arbiter-approved | --user-approved]
 #                         [--context file] [--notes file] [--base ref]
 #   seat       codex | claude | antigravity | cursor | opencode; one seat only to
 #              replace a seat that could not run, or for an Arbiter (see SKILL.md)
+#   --role     what a single seat does. Of two seats, the first always does the
+#              general review and the second the proof
 #   --round    this round's number (SKILL.md says how to count). Rounds after
 #              the first need --notes. Rounds past the limit need an approval:
 #              --arbiter-approved, after an Arbiter's one-more-round, for the
@@ -29,7 +31,7 @@ set -euo pipefail
 round_limit=3
 
 usage() {
-  echo "usage: prepare-round.sh <seat-a> [<seat-b>] --round n [--arbiter] [--arbiter-approved | --user-approved] [--context file] [--notes file] [--base ref]" >&2
+  echo "usage: prepare-round.sh <seat-a> [<seat-b>] --round n [--role general | proof] [--arbiter] [--arbiter-approved | --user-approved] [--context file] [--notes file] [--base ref]" >&2
   exit 2
 }
 
@@ -43,6 +45,7 @@ context_file=""
 notes_file=""
 base_ref=""
 round=""
+role=""
 mode=review
 user_approved=0
 arbiter_approved=0
@@ -55,6 +58,7 @@ while [[ $# -gt 0 ]]; do
   [[ $# -ge 2 ]] || usage
   case "$1" in
     --round) round=$2 ;;
+    --role) role=$2 ;;
     --context) context_file=$2 ;;
     --notes) notes_file=$2 ;;
     --base) base_ref=$2 ;;
@@ -65,6 +69,10 @@ done
 
 if [[ ! $round =~ ^[1-9][0-9]*$ ]]; then
   echo "--round <n> is required: 1 for a change's first round (see SKILL.md)" >&2
+  exit 2
+fi
+if [[ -n $role ]] && ! [[ $mode:${#seats[@]}:$role =~ ^review:1:(general|proof)$ ]]; then
+  echo "--role is general or proof, for a review by a single seat" >&2
   exit 2
 fi
 if [[ $mode == arbiter && -z $notes_file ]]; then
@@ -196,7 +204,7 @@ anything.
 EOF
 }
 
-print_review_prompt() {
+print_general_task() {
   cat <<EOF
 Review a change to the $repo_name repository before it is merged.
 $(print_inputs)
@@ -218,6 +226,39 @@ $(print_inputs)
    Fewer lines is better and net deletions are a win.
    Flag unnecessary abstractions, duplication of existing code, dead code,
    speculative flexibility, and drive-by changes outside the change's scope.
+EOF
+}
+
+print_proof_task() {
+  cat <<EOF
+Check that a change to the $repo_name repository does what it claims, before it
+is merged. Another reviewer judges its design and its code in general. You look
+for what is not proven, so take nothing on trust.
+$(print_inputs)
+
+1. The claims. List what the request, the commit messages, and the comments and
+   documentation in the diff say is true after this change. For each, find the
+   code that makes it true. Report what is false, only partly done, or done
+   without being said.
+
+2. The tests. For each behavior that the change adds, fixes or removes, name the
+   test that would fail if that part of the change were reverted. Report a
+   behavior without one, and a test that would pass anyway: it checks a mock,
+   repeats the implementation, or never reaches the changed code.
+
+3. The reach. Find what depends on the changed code but is not in the diff:
+   callers, other platforms, stored data, messages from and to older versions,
+   scripts, documentation. Follow each through the change, also when a step fails
+   halfway, runs twice, or runs at the same time as another. Report what breaks.
+
+Report any other blocker you come across too. Do not list what you checked and
+found in order.
+EOF
+}
+
+print_review_prompt() {
+  "print_${role}_task"
+  cat <<EOF
 
 Skip pure style preferences, and do not manufacture findings to justify your
 review. Match scrutiny to blast radius: security and privacy, cryptography,
@@ -294,7 +335,14 @@ ARBITER_VERDICT lines.
 EOF
 }
 
-for seat in "${seats[@]}"; do
+# check-seat.sh copies this into the record it keeps.
+printf '"repo":"%s","head":"%s","round":%s' "${repo_name//[^A-Za-z0-9._-]/}" "$head_sha" "$round" > "$review_dir/.round"
+
+roles=("${role:-general}" proof)
+[[ $mode == review ]] || roles=(arbiter arbiter)
+for i in "${!seats[@]}"; do
+  seat=${seats[$i]}
+  role=${roles[$i]}
   git worktree add --quiet --detach "$review_dir/$seat" "$head_sha"
   input="$review_dir/$seat-input"
   mkdir "$input"
@@ -312,6 +360,7 @@ for seat in "${seats[@]}"; do
   if git cat-file -e "$base:.agents/review-local.md" 2>/dev/null; then
     git show "$base:.agents/review-local.md" > "$input/repo-rules.md"
   fi
+  echo "$role" > "$input/role"
   "print_${mode}_prompt" > "$input/prompt.md"
   chmod -R a-w "$input"
 done

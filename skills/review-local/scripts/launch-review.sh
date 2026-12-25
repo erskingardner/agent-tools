@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Run one read-only reviewer seat against a round made by prepare-round.sh.
-# The review goes to <out-dir>/<seat>.md, its first line stamped with the seat
-# and model, and the CLI's noise to <out-dir>/<seat>.log. Exits with the
-# reviewer's exit code, or 124 when it had to stop a seat that hung.
+# The review goes to <out-dir>/<seat>.md, its first line stamped with the seat,
+# model and role, and the CLI's noise to <out-dir>/<seat>.log. Exits with the
+# reviewer's exit code. A seat that hangs is killed (exit 137).
 #
 # usage: launch-review.sh <seat> <review-dir> <out-dir>
 #
@@ -39,10 +39,10 @@ fi
 
 # A seat that hangs would never wake whoever waits for its exit, so the whole
 # run gets 30 minutes. timeout (Linux, current macOS, coreutils) also ends what
-# the CLI started.
+# the CLI started, and KILL leaves none of it a choice.
 if [[ -z "${REVIEW_SEAT_LIMITED:-}" ]]; then
   export REVIEW_SEAT_LIMITED=1
-  exec timeout -k 10 "${REVIEW_SEAT_LIMIT:-1800}" bash "$0" "$@" < /dev/null
+  exec timeout -s KILL "${REVIEW_SEAT_LIMIT:-1800}" bash "$0" "$@" < /dev/null
 fi
 
 seat=$1
@@ -178,12 +178,12 @@ EOF
     ;;
 esac
 
-# Stamp the seat and model on the review. The verdict stays the last line.
+# Stamp the seat, model and role on the review. The verdict stays the last line.
 review="$out_dir/$seat.md"
 if [[ -f "$review" ]]; then
   stamped="$(mktemp "$out_dir/.$seat.XXXXXX")"
   # shellcheck disable=SC2016  # the backticks are literal Markdown
-  { printf 'Reviewer: %s seat, model `%s`\n\n' "$seat" "$model"; cat "$review"; } > "$stamped"
+  { printf 'Reviewer: %s seat, model `%s`, %s\n\n' "$seat" "$model" "$(cat "$input/role")"; cat "$review"; } > "$stamped"
   mv "$stamped" "$review"
 fi
 exit "$rc"

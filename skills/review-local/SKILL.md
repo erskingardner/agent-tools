@@ -40,13 +40,21 @@ head on your machine.
 Your seat is your **host product**, not the model in this session:
 
 - Codex → launch `claude` and `antigravity`
-- Claude → launch `antigravity` and `codex`
-- Antigravity → launch `claude` and `codex`
-- Cursor → launch `claude` and `codex`
+- Claude → launch `codex` and `antigravity`
+- Antigravity → launch `codex` and `claude`
+- Cursor → launch `codex` and `claude`
 - OpenCode, or any other builder → launch the two default seats outside your
   session's model family: on a GPT model `claude` and `antigravity`, on a Claude
-  model `antigravity` and `codex`, on a Gemini model `claude` and `codex`,
-  otherwise `claude` and `codex`
+  model `codex` and `antigravity`, on a Gemini model `codex` and `claude`,
+  otherwise `codex` and `claude`
+
+Keep that order: the two do different jobs. Two reviewers with the same job
+mostly find the same things, and the second then adds little.
+
+- The first does the **general** review: is the change needed, is the code
+  right, is it simple?
+- The second checks the **proof**: is what the change claims true, would a test
+  fail without it, and what outside the diff could break?
 
 If you cannot tell which host you are in, ask. Do not guess. If a seat's CLI
 is missing or not logged in, stop and tell the user. Do not improvise a
@@ -60,9 +68,10 @@ host, your session's model family, and any seat already in the round: unused
 default seat (for example `antigravity` when Cursor is the host) → `cursor` →
 `opencode`. If none remains, stop. Tell the user which seat you replaced and
 why. If the other seat already finished on the same `HEAD_SHA`, its verdict
-stands: prepare a round with the replacement alone, with the same `--round`,
-`--notes` and approval flag as the round it replaces (`prepare-round.sh cursor
---round <n> --context ...`, or `opencode`). The `opencode` seat tries
+stands: prepare a round with the replacement alone, with the `--role` of the
+seat it replaces and the same `--round`, `--notes` and approval flag
+(`prepare-round.sh cursor --round <n> --role proof --context ...`, or
+`opencode`). The `opencode` seat tries
 its models in order and moves to the next only when one exits nonzero or ends
 without a verdict; the review's first line names the model that answered, and
 `opencode.log` records each attempt.
@@ -86,9 +95,9 @@ allow rules, so a launch does not stall on a prompt.
 
 | Script | Does |
 | --- | --- |
-| `prepare-round.sh <seat-a> [<seat-b>] --round n [--arbiter] [--arbiter-approved \| --user-approved] [--context file] [--notes file] [--base ref]` | Fetches, finds the merge-base with the default branch, makes each seat's checkout and read-only input (diff, commits, context, notes, repository rules, guidelines, prompt), and prints `REVIEW_DIR`, `OUT_DIR`, `BASE`, `HEAD_SHA`, `ROUND`. Refuses a round past 3 without `--arbiter-approved` (round 4 only) or `--user-approved`. `--arbiter` prepares a Staff Arbiter round |
-| `launch-review.sh <seat> <review-dir> <out-dir>` | Runs one seat with its restriction flags, at higher effort in an Arbiter round. Review → `<out-dir>/<seat>.md`, stamped with the seat and model; log → `<out-dir>/<seat>.log` |
-| `check-seat.sh <seat> <review-dir> <out-dir> <exit-code>` | Decides one seat: exit 0, a final `VERDICT:` line (`ARBITER_VERDICT:` in an Arbiter round), and a checkout with no writes |
+| `prepare-round.sh <seat-a> [<seat-b>] --round n [--role general \| proof] [--arbiter] [--arbiter-approved \| --user-approved] [--context file] [--notes file] [--base ref]` | Fetches, finds the merge-base with the default branch, makes each seat's checkout and read-only input (diff, commits, context, notes, repository rules, guidelines, prompt), and prints `REVIEW_DIR`, `OUT_DIR`, `BASE`, `HEAD_SHA`, `ROUND`. `--role` is for a single seat only. Refuses a round past 3 without `--arbiter-approved` (round 4 only) or `--user-approved`. `--arbiter` prepares a Staff Arbiter round |
+| `launch-review.sh <seat> <review-dir> <out-dir>` | Runs one seat with its restriction flags, at higher effort in an Arbiter round. Review → `<out-dir>/<seat>.md`, stamped with the seat, model and role; log → `<out-dir>/<seat>.log` |
+| `check-seat.sh <seat> <review-dir> <out-dir> <exit-code>` | Decides one seat: exit 0, a final `VERDICT:` line (`ARBITER_VERDICT:` in an Arbiter round), and a checkout with no writes. Adds the verdict to `~/.local/state/agent-tools/reviews.jsonl` on this machine, which shows over time what each seat and role is worth |
 | `cleanup-round.sh <review-dir>` | Removes the round's checkouts and inputs |
 
 ## Prepare a round
@@ -105,7 +114,7 @@ considered with why you chose one, and the results of the checks you ran on
 this head. Then, from the repository:
 
 ```sh
-bash /abs/path/review-local/scripts/prepare-round.sh claude codex --round 1 --context /abs/context.md
+bash /abs/path/review-local/scripts/prepare-round.sh codex claude --round 1 --context /abs/context.md
 ```
 
 **Number the round.** `--round` is required. Round 1 is a change's first
@@ -122,7 +131,7 @@ converge](#when-review-does-not-converge)).
 its own review.
 
 The prompt tells each reviewer to read those rules and the repo's
-`AGENTS.md`/`CLAUDE.md` files, then:
+`AGENTS.md`/`CLAUDE.md` files. Then the general reviewer is asked to:
 
 1. **Question the need**: is the change needed now, does it treat a symptom
    rather than the root cause, is there a smaller change (including none)?
@@ -131,6 +140,14 @@ The prompt tells each reviewer to read those rules and the repo's
    and [simplicity-guidelines.md](simplicity-guidelines.md): fewer lines, net
    deletions, no needless abstraction, duplication, dead code or drive-by
    changes.
+
+and the proof reviewer to:
+
+1. **Check the claims** of the request, the commit messages, the comments and
+   the documentation against the code.
+2. **Check the tests**: which one would fail if this part were reverted?
+3. **Follow the reach**: callers, other platforms, stored data and older
+   versions outside the diff, also when a step fails halfway or runs twice.
 
 Each finding has a severity (blocker, should-fix or minor), `file:line`, a
 failure scenario or cost, and a fix. The review ends in `VERDICT: merge` when
@@ -153,8 +170,8 @@ Start both seats in parallel, each as its own background task that your host
 tracks, so you are notified when each exits and you get its exit code:
 
 ```sh
-bash /abs/path/review-local/scripts/launch-review.sh claude /abs/review-dir /abs/out-dir
 bash /abs/path/review-local/scripts/launch-review.sh codex  /abs/review-dir /abs/out-dir
+bash /abs/path/review-local/scripts/launch-review.sh claude /abs/review-dir /abs/out-dir
 ```
 
 Tell the user which two seats you started, `HEAD_SHA`, and `OUT_DIR`. You can
@@ -165,8 +182,8 @@ would wake you, stay in the turn until it exits.
 
 A quiet log while a seat runs is normal: these CLIs buffer until they exit.
 If a log already shows a fatal error (bad model id, auth, usage limit), kill
-that seat and count it as failed. The script itself stops a seat that is still
-running after 30 minutes, and its exit code 124 fails the seat.
+that seat and count it as failed. The script itself kills a seat that is still
+running after 30 minutes, and its exit code 137 fails the seat.
 
 ## Collect
 
@@ -180,10 +197,10 @@ Anything but `OK` is a failure, whatever the review says. Tell the user right
 away: the seat, the reason, the log excerpt and any paths it wrote. Then
 check that seat's launch flags.
 
-If a seat fails, rerun it once in a freshly prepared round with the same
-`--round`, `--notes` and approval flag (one that is out of usage goes to its
-fallback instead). If it fails again, stop and tell the user; one review is
-not enough.
+If a seat fails, rerun it once in a freshly prepared round with its `--role`
+and the same `--round`, `--notes` and approval flag (one that is out of usage
+goes to its fallback instead). If it fails again, stop and tell the user; one
+review is not enough.
 
 When both seats are decided, run `cleanup-round.sh` on `REVIEW_DIR`. Keep
 `OUT_DIR` until you have answered the findings.
