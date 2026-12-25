@@ -29,7 +29,9 @@ places:
   they are measurements, not goals.
 
 For a whole package or subsystem, read [CAMPAIGN.md](CAMPAIGN.md) before
-starting.
+starting. If it has only a few test files, do without the lanes, subagents and
+separate PRs. The baseline (step 1), the marks (step 3), the gaps (step 5) and
+the preservation checks (step 7) still apply.
 
 ## Repository rules come first
 
@@ -43,6 +45,8 @@ this skill, they win.
 Then read the stack reference for the language:
 
 - Rust: [references/rust.md](references/rust.md)
+- Swift, with or without Xcode: [references/swift.md](references/swift.md)
+- Kotlin and Android: [references/kotlin.md](references/kotlin.md)
 - Other stacks: apply the same ideas with the stack's own runner, coverage
   tool and test-only build flags.
 
@@ -89,6 +93,14 @@ check the [retention bar](#retention-bar) first.
   which error. They pass on any failure, including the wrong guard. Match the
   variant the intended guard produces and, where several guards share a
   variant, its message.
+- **Negatives before the work ran.** "Not called" or "still empty", asserted
+  while the task, timer or posted callback has not had its turn. It passes with
+  the guard removed. Let the work run first.
+- **Assertions nobody waits for.** An assertion in a thread, task or callback
+  that the test does not await. When it fails, the test has already passed.
+- **One-sided data.** A filter, search or permission check tested only with
+  input it lets through. It passes when the check is gone. Add what must stay
+  out.
 - **Unreachable rejections.** A negative case whose input the production path
   never produces, or that a sibling guard rejects first.
 - **Mocks supplying the asserted behavior.** A mock network, clock or
@@ -116,7 +128,8 @@ check the [retention bar](#retention-bar) first.
 - **Misleading names.** The name promises behavior the inputs or assertions
   never exercise. Judge a test by its assertions, not its name.
 - **Dead tests.** Skipped or ignored with no recipe, CI job or documented
-  manual command that runs it.
+  manual command that runs it, or never found by the runner. Compare the
+  number of tests that ran with the test functions in the source.
 
 ## Retention bar
 
@@ -194,7 +207,8 @@ release build never runs the way the tests do.
 
 ## Audit evidence
 
-Discovery is read-only, and its candidates are reported before any edit.
+Discovery is read-only, and its candidates are reported before any edit. Try a
+mutation or a proposed test in a scratch copy.
 Record for each candidate:
 
 - the exact test, and the failure it detects today;
@@ -211,8 +225,10 @@ repository.
 ## Validation and report
 
 - Run the owner's tests and its siblings, then the repo's verification steps
-  for each package you touched. Lint every test target with all flags on: it
-  catches imports and private helpers a deletion orphans.
+  for each package you touched. Check how many tests ran: some runners pass
+  when a filter matches nothing, others skip what they ran before. Lint every
+  test target with all flags on: it catches imports and private helpers a
+  deletion orphans.
 - Update everything that names tests or test files. Grep the whole repository
   for every old name: runner config and overrides, every CI workflow (nightly
   jobs often pin exact names), task-runner filters, `scripts/`, test
