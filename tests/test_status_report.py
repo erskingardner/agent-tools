@@ -55,7 +55,7 @@ def gate(name: str, mine: bool = True) -> dict:
     return {"environment": {"name": name}, "current_user_can_approve": mine}
 
 
-def fork(number: int, commit: str, draft: bool = False) -> dict:
+def open_pull(number: int, commit: str, draft: bool = False) -> dict:
     return {"number": number, "head": {"sha": commit}, "draft": draft}
 
 
@@ -65,7 +65,7 @@ class WhatWaitsTest(RepoTest):
         broken: str = "", named: str = "ADMIN", code: int = 0, **rest: list | str,
     ) -> str:
         """What the script prints. `rest` is what GitHub says about the runs that wait in repository a or b, the `gates`
-        of those runs, the runs that are `held` in a because they come from a fork, and the open `pulls` of a."""
+        of those runs, the runs that are `held` in a because nobody has allowed them, and the open `pulls` of a."""
         answer = {"data": {
             "open": {"issueCount": len(prs) + more, "nodes": prs},
             "review": {"issueCount": len(review), "nodes": review},
@@ -209,18 +209,18 @@ class WhatWaitsTest(RepoTest):
         self.assertEqual(shown, "Waits for your approval\n  https://example.com/5  Release\n      signing, for 3 days\n\n")
         self.assertIn("nothing waits for you", self.show(a=waiting, gates=[gate("theirs", mine=False)]))
 
-    def test_pull_requests_from_forks_whose_checks_may_not_start_are_counted(self) -> None:
+    def test_pull_requests_whose_checks_may_not_start_are_counted(self) -> None:
         held = [
             {"head_sha": "one", "created_at": past(60 * 80)}, {"head_sha": "two", "created_at": past(5)},
             {"head_sha": "no longer current", "created_at": past(60 * 24 * 90)},
         ]
-        pulls = [fork(1, "one"), fork(2, "two"), fork(3, "started"), fork(4, "two", draft=True)]
+        pulls = [open_pull(1, "one"), open_pull(2, "two"), open_pull(3, "started"), open_pull(4, "two", draft=True)]
         self.assertEqual(
             self.show(held=held, pulls=pulls),
-            "Waits for your approval\n  https://github.com/o/a/pulls  Pull requests from forks whose checks may not start yet: 2\n"
+            "Waits for your approval\n  https://github.com/o/a/pulls  Pull requests whose checks may not start yet: 2\n"
             "      #1, #2, for up to 3 days\n\n",
         )
-        self.assertIn("nothing waits for you", self.show(held=held, pulls=[fork(3, "started")]))
+        self.assertIn("nothing waits for you", self.show(held=held, pulls=[open_pull(3, "started")]))
         self.assertIn("#1, #2", self.show(held=held, pulls=pulls, args=("--repo", "o/a")))
         self.assertIn("nothing waits for you", self.show(held=held, pulls=pulls, args=("--repo", "o/a"), named="READ"))
 

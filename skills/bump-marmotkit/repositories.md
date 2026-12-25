@@ -71,6 +71,11 @@ point a bump there.
 - Your push starts the pull request's own checks, which include Clippy, the
   Rust tests and the simulator. Start the full tier as well: `gh workflow run
   ci.yml --ref <branch> -f tier=full`. Both have to pass.
+- GitHub leaves a run that was started by hand out of the pull request's checks,
+  so `gh pr checks` shows neither the full tier nor its failure. The script of
+  step 1 lists it, and `gh run list --workflow ci.yml --commit <sha>` finds it.
+- While the bot's commit is still the last one, only the full tier counts, which
+  the bot started. The pull request's own run is held (`action_required`).
 - `tools/ci/check_pr_trailers.py` checks the trailers your commit needs. They
   must be true for this candidate, also on a repair you cherry-picked.
 - After one review round and a green full tier you may merge a repair without

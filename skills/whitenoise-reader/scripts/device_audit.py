@@ -202,7 +202,8 @@ class Session:
         numbers, times = zip(*self.rows)
         self.start, self.end = min(times), max(times)
         self.seconds = (self.end - self.start) / 1000
-        self.pause, self.pause_start = max((after - before, before) for before, after in zip(times, times[1:] or times))
+        gaps = zip(times, times[1:] or times)  # negative if the clock of the device was set back
+        self.pause, self.pause_start = max((max(after - before, 0), before) for before, after in gaps)
         self.build = str(inside(self.source, "app_version") or "unknown build")[:64]  # MDK allows no more either
         self.holes = [(a + 1, b - 1) for a, b in zip((0,) + numbers, numbers) if b > a + 1]
 

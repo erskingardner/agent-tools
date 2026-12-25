@@ -378,6 +378,8 @@ class DeviceAuditTest(RepoTest):
         rows = run("07:00:00", "07:02:00") + [row(4, "07:02:01", "sync_drain"), row(5, "07:02:03", "sync_drain")]
         text = self.ask("sessions", self.file("a", *rows))
         self.assertRegex(text, rf"^{PHONE[:8]} {RUN[:8]}  12-04 07:00:00 +2m03s  longest pause +2m00s from 07:00:00 +5 rows  1\.0\+7  sync_drain 2, ")
+        clock_set_back = [row(1, "07:00:10", "sync_drain"), row(2, "07:00:00", "sync_drain")]
+        self.assertIn("longest pause   0.0s from 07:00:10", self.ask("sessions", self.file("b", *clock_set_back)))
 
     def test_a_filter_chooses_sessions_but_does_not_cut_them(self) -> None:
         export = self.file("a", *run("07:00:00", "07:00:20"), *run("08:00:00", "08:01:00", session=LATER))

@@ -25,12 +25,26 @@ def cargo_toml(candidate: tuple[str, str]) -> str:
     return f'mdk = {{ git = "https://github.com/marmot-protocol/mdk.git", rev = "{candidate[1]}" }}\n'
 
 
-def check(result: str | None = "SUCCESS", hours: float | None = 1, name: str = "Tests", event: str = "pull_request") -> dict:
-    """A check that ended this long ago or, without a result, started then. With no hours it waits for a runner."""
+def check(result: str | None = "SUCCESS", hours: float | None = 1, name: str = "Tests", event: str | None = "pull_request",
+          run: int = 1) -> dict:
+    """A check that ended this long ago or, without a result, started then. With no hours it waits for a runner.
+
+    `run` counts the runs of the workflow. Without an `event` the check comes from a bot."""
     started = ago(hours) if hours is not None else None
-    suite = {"updatedAt": ago(0), "workflowRun": {"event": event, "workflow": {"name": "CI"}}}
     return {"name": name, "url": f"https://example.com/{name}", "conclusion": result, "startedAt": started,
-            "completedAt": started if result else None, "checkSuite": suite}
+            "completedAt": started if result else None, "of": (event, run)}
+
+
+def suites(checks: list[dict]) -> list[dict]:
+    """The checks as GitHub keeps them: together with the others of the same run."""
+    runs: dict[tuple, list[dict]] = {}
+    for one in checks:
+        runs.setdefault(one["of"], []).append(one)
+    return [
+        {"id": f"suite {event} {number}", "updatedAt": ago(0), "checkRuns": {"nodes": nodes}, "workflowRun":
+         {"event": event, "runNumber": number, "workflow": {"id": "1", "name": "CI"}} if event else None}
+        for (event, number), nodes in runs.items()
+    ]
 
 
 def status(state: str) -> dict:
@@ -51,7 +65,8 @@ def proposal(*checks: dict, moves_to: tuple[str, str] = NEW, commits: tuple = (T
         "oid": "c" * 40,
         "committedDate": ago(pushed),
         "file": {"object": {"text": pin(moves_to)}},
-        "statusCheckRollup": {"contexts": {"nodes": checks}} if checks else None,
+        "status": {"contexts": statuses} if (statuses := [one for one in checks if "context" in one]) else None,
+        "checkSuites": {"nodes": suites([one for one in checks if "context" not in one])},
     }
     return {
         "number": number,
@@ -128,12 +143,18 @@ class PendingBumpTest(RepoTest):
         self.github(proposal(pushed=0, mergeable="CONFLICTING"))
         self.assert_acts("#7 has conflicts")
 
-    def test_a_check_that_ran_again_counts_once(self) -> None:
-        self.github(proposal(check("CANCELLED", hours=2), check()))
-        self.assert_acts("every check passed")
-        self.github(proposal(check(None, hours=None), check("FAILURE")))
+    def test_the_checks_of_a_bot_are_not_those_of_the_repository(self) -> None:
+        self.github(proposal(check("SKIPPED", name="Review", event=None), status("SUCCESS")))
         self.assert_waits("its checks have not finished")
-        self.github(proposal(check("FAILURE", hours=2, event="workflow_dispatch"), check()))
+        self.github(proposal(check("SKIPPED", name="Review", event=None, hours=4)))
+        self.assert_acts("its checks have stalled")
+
+    def test_a_check_that_ran_again_counts_once(self) -> None:
+        self.github(proposal(check(run=2), check("CANCELLED"), check("CANCELLED", name="Only in the first run")))
+        self.assert_acts("every check passed")
+        self.github(proposal(check("FAILURE"), check(None, hours=None, run=2)))
+        self.assert_waits("its checks have not finished")
+        self.github(proposal(check("FAILURE", event="workflow_dispatch"), check(run=2)))
         self.assertIn("failed: CI / Tests (workflow_dispatch) https://example.com/Tests", self.pending(code=0))
 
     def test_a_bump_that_merges_itself_gets_the_time_to(self) -> None:
