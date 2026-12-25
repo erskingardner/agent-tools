@@ -225,4 +225,7 @@ for target in "${TARGETS[@]}"; do
   fi
 done
 
+echo "Syncing standing instructions"
+"$SCRIPT_DIR/sync-instructions.py"
+
 echo "Done!"
