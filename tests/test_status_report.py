@@ -26,14 +26,14 @@ def status(name: str, state: str, minutes: int = 30) -> dict:
     return {"context": name, "state": state, "createdAt": past(minutes)}
 
 
-def review(state: str, minutes: int = 50) -> dict:
-    return {"state": state, "submittedAt": past(minutes), "author": {"login": "reviewer"}}
+def review(state: str, minutes: int = 50, commit: str = "last") -> dict:
+    return {"state": state, "submittedAt": past(minutes), "author": {"login": "reviewer"}, "commit": {"oid": commit}}
 
 
 def pull(*checks: dict, number: int = 7, permission: str = "ADMIN", reviews: tuple = (), total: int = 0, **changes: object) -> dict:
     """An open pull request with nothing in the way, except for `changes`."""
     contexts = {"totalCount": total or len(checks), "nodes": checks}
-    commit = {"committedDate": past(1200), "statusCheckRollup": {"contexts": contexts} if checks else None}
+    commit = {"oid": "last", "committedDate": past(1200), "statusCheckRollup": {"contexts": contexts} if checks else None}
     return {
         "title": "Change", "url": f"https://github.com/o/r/pull/{number}", "isDraft": False, "baseRefName": "master",
         "mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN", "reviewDecision": None, "autoMergeRequest": None,
@@ -53,34 +53,45 @@ def gate(name: str, mine: bool = True) -> dict:
     return {"environment": {"name": name}, "current_user_can_approve": mine}
 
 
+def fork(number: int, commit: str, draft: bool = False) -> dict:
+    return {"number": number, "head": {"sha": commit}, "draft": draft}
+
+
 class WhatWaitsTest(RepoTest):
     def show(
         self, *prs: dict, args: tuple = (), review: tuple = (), merged: tuple = (), more: int = 0, error: str = "",
-        broken: str = "", repos: tuple = (("o/a", "ADMIN"), ("o/b", "WRITE"), ("o/c", "READ")), code: int = 0, **runs: object,
+        broken: str = "", named: str = "ADMIN", code: int = 0, **rest: list | str,
     ) -> str:
-        """What the script prints. `runs` are GitHub's answers about repository a or b, or `gates` about their approvals."""
+        """What the script prints. `rest` is what GitHub says about the runs that wait in repository a or b, the `gates`
+        of those runs, the runs that are `held` in a because they come from a fork, and the open `pulls` of a."""
         answer = {"data": {
             "open": {"issueCount": len(prs) + more, "nodes": prs},
             "review": {"issueCount": len(review), "nodes": review},
             "merged": {"issueCount": len(merged), "nodes": merged},
-            "viewer": {"repositories": {"nodes": [{"nameWithOwner": n, "viewerPermission": p} for n, p in repos]}},
+            "viewer": {"repositories": {"nodes": [
+                {"nameWithOwner": f"o/{name}", "viewerPermission": may} for name, may in (("a", "ADMIN"), ("b", "WRITE"), ("c", "READ"))
+            ]}},
+            "repo0": {"nameWithOwner": "o/a", "viewerPermission": named},
         }}
         if error:
             answer["errors"] = [{"message": error}]
         (self.tmp / "answer").write_text(broken or json.dumps(answer))
-        for name in ("a", "b", "gates"):
-            value = runs.get(name, {"workflow_runs": []})
-            (self.tmp / name).write_text(value if isinstance(value, str) else json.dumps(value))
+        for name in ("a", "b", "gates", "held", "pulls"):
+            value = rest.get(name, [])
+            (self.tmp / name).write_text(value if isinstance(value, str) else "".join(f"{json.dumps(entry)}\n" for entry in value))
         (self.tmp / "asked").write_text("")
         self.fake_cli("gh", f"""cd "{self.tmp}"; printf "%s\\n" "$@" >> asked
             case "$*" in
             *graphql*) cat answer; exit {1 if error or broken else 0} ;;
-            */pending_deployments) file=gates ;;
-            *repos/o/a/actions/runs?status=waiting*) file=a ;;
-            *repos/o/b/actions/runs?status=waiting*) file=b ;;
+            "api --paginate repos/o/a/actions/runs/5/pending_deployments --jq .[]") file=gates ;;
+            "api --paginate repos/o/a/actions/runs?per_page=100&status=waiting --jq .workflow_runs[]") file=a ;;
+            "api --paginate repos/o/b/actions/runs?per_page=100&status=waiting --jq .workflow_runs[]") file=b ;;
+            "api --paginate repos/o/a/actions/runs?per_page=100&status=action_required --jq .workflow_runs[]") file=held ;;
+            "api --paginate repos/o/b/actions/runs?per_page=100&status=action_required --jq .workflow_runs[]") exit ;;
+            "api --paginate repos/o/a/pulls?per_page=100 --jq .[]") file=pulls ;;
             *) echo "unexpected: $*" >&2; exit 1 ;;
             esac
-            case "$(cat $file)" in HTTP*) echo '{{}}'; cat $file >&2; exit 1 ;; esac
+            case "$(cat $file)" in HTTP*) cat $file >&2; exit 1 ;; esac
             cat $file""")
         done = self.run_cmd(SCRIPT, *args, cwd=self.tmp, code=code)
         self.said = done.stderr
@@ -102,11 +113,23 @@ class WhatWaitsTest(RepoTest):
             ("failed again", pull(check("Tests", "SUCCESS", 90), red), "Needs a repair", "failed: Tests"),
             ("fixed by a second run", pull(green, check("Tests", "FAILURE", 90)), "Ready to merge", "green for 30 min"),
             ("same name elsewhere", pull(green, check("Tests", "FAILURE", 90, "Nightly")), "Needs a repair", "failed: Tests"),
+            (
+                "started again, not running yet", pull({**check("Tests", "QUEUED"), "startedAt": None}, red),
+                "Checks are not done", "queued for an unknown time: Tests",
+            ),
             ("failed on its way", pull(red, **moving), "Needs a repair", "failed: Tests; auto-merge is on"),
-            ("review", pull(green, reviews=(review("CHANGES_REQUESTED"),)), "Needs a person", "reviewer asked for changes 50 min ago"),
+            ("review", pull(green, reviews=(review("CHANGES_REQUESTED"),)), "Needs a repair", "reviewer asked for changes 50 min ago; last"),
+            (
+                "review of an old commit", pull(green, reviews=(review("CHANGES_REQUESTED", commit="old"),)),
+                "Needs a person", "reviewer asked for changes 50 min ago, and has not looked at the last commit yet",
+            ),
             ("no review yet", pull(green, reviewDecision="REVIEW_REQUIRED"), "Needs a person", "needs an approving review"),
             ("approval", pull(check("Deploy", "WAITING")), "Needs a person", "approval needed for 30 min: Deploy"),
             ("some rule", pull(green, mergeStateStatus="BLOCKED"), "Needs a person", "a rule of the repository blocks it"),
+            (
+                "some rule and auto-merge", pull(green, mergeStateStatus="BLOCKED", **moving),
+                "Needs a person", "a rule of the repository blocks it, and no check or review says why; auto-merge is on",
+            ),
             ("queued", pull(check("Tests", "QUEUED", 40), mergeStateStatus="BLOCKED"), "Checks are not done", "queued for 40 min: Tests"),
             ("two queued", pull(check("A", "QUEUED", 5), check("B", "QUEUED", 40)), "Checks are not done", "queued for 40 min: B, A"),
             ("running", pull(check("Tests", "IN_PROGRESS", 3)), "Checks are not done", "running for 3 min: Tests"),
@@ -116,12 +139,18 @@ class WhatWaitsTest(RepoTest):
             ),
             ("status pending", pull(status("ci/x", "PENDING")), "Checks are not done", "running for 30 min: ci/x"),
             ("not started", pull(mergeStateStatus="BLOCKED"), "Checks are not done", "no check has started"),
+            ("green just now", pull(green, **moving), "Will merge by itself", "auto-merge is on"),
             ("auto-merge", pull(check("Tests", "QUEUED"), **moving), "Will merge by itself", "queued for 30 min: Tests; auto-merge is on"),
             ("queue", pull(green, mergeQueueEntry={"position": 2}), "Will merge by itself", "place 2 in the merge queue"),
             ("not worked out", pull(green, mergeable="UNKNOWN"), "GitHub does not say yet", "ask again in a minute"),
             ("many checks", pull(green, total=105), "GitHub does not say yet", "5 more checks that this script did not see"),
             ("draft", pull(red, isDraft=True), "Drafts", "failed: Tests"),
             ("not ours", pull(green, permission="READ"), "Up to the maintainers", "green for 30 min"),
+            ("not ours, no review yet", pull(permission="READ", reviewDecision="REVIEW_REQUIRED"), "Up to the maintainers", "needs an"),
+            (
+                "not ours, but our turn", pull(green, permission="READ", reviews=(review("CHANGES_REQUESTED"),)),
+                "Needs a repair", "reviewer asked for changes",
+            ),
         ]:
             with self.subTest(case):
                 heading, link, text = self.show(pr).strip().splitlines()
@@ -156,10 +185,25 @@ class WhatWaitsTest(RepoTest):
         )
 
     def test_approvals_are_shown_if_the_user_can_give_them(self) -> None:
-        waiting = {"workflow_runs": [{"id": 5, "name": "Release", "html_url": "https://example.com/5", "updated_at": past(60 * 80)}]}
+        waiting = [{"id": 5, "name": "Release", "html_url": "https://example.com/5", "updated_at": past(60 * 80)}]
         shown = self.show(a=waiting, gates=[gate("signing"), gate("theirs", mine=False)])
         self.assertEqual(shown, "Waits for your approval\n  https://example.com/5  Release\n      signing, for 3 days\n\n")
         self.assertIn("nothing waits for you", self.show(a=waiting, gates=[gate("theirs", mine=False)]))
+
+    def test_pull_requests_from_forks_whose_checks_may_not_start_are_counted(self) -> None:
+        held = [
+            {"head_sha": "one", "created_at": past(60 * 80)}, {"head_sha": "two", "created_at": past(5)},
+            {"head_sha": "no longer current", "created_at": past(60 * 24 * 90)},
+        ]
+        pulls = [fork(1, "one"), fork(2, "two"), fork(3, "started"), fork(4, "two", draft=True)]
+        self.assertEqual(
+            self.show(held=held, pulls=pulls),
+            "Waits for your approval\n  https://github.com/o/a/pulls  Pull requests from forks whose checks may not start yet: 2\n"
+            "      #1, #2, for up to 3 days\n\n",
+        )
+        self.assertIn("nothing waits for you", self.show(held=held, pulls=[fork(3, "started")]))
+        self.assertIn("#1, #2", self.show(held=held, pulls=pulls, args=("--repo", "o/a")))
+        self.assertIn("nothing waits for you", self.show(held=held, pulls=pulls, args=("--repo", "o/a"), named="READ"))
 
     def test_a_repository_without_an_answer_about_approvals_is_named(self) -> None:
         self.assertIn("nothing waits for you", self.show(a="HTTP 404: Not Found"))
@@ -167,17 +211,19 @@ class WhatWaitsTest(RepoTest):
         self.assertIn("Not complete: no approvals from o/a: HTTP 502", self.said)
         self.show(b="{", code=1)
         self.assertIn("Not complete: no approvals from o/b: Asking GitHub failed", self.said)
+        waiting = [{"id": 5, "name": "Release", "html_url": "https://example.com/5", "updated_at": past(5)}]
+        self.assertIn("signing, for 5 min", self.show(a=waiting, gates=[gate("signing")], held="HTTP 502: Bad Gateway", code=1))
 
     def test_it_only_asks_for_the_repositories_that_it_was_given(self) -> None:
         self.show()
         self.assertNotIn("repo:", (self.tmp / "asked").read_text())
-        self.show(args=("--repo", "o/b"))
+        self.show(args=("--repo", "o/a"))
         asked = (self.tmp / "asked").read_text()
         for search in ("sort:updated-desc author:@me", "user-review-requested:@me"):
-            self.assertIn(f"{search} repo:o/b\n", asked)
-        self.assertIn('repo0: repository(owner: "o", name: "b") { id }', asked)
-        self.assertNotIn("repos/o/a/", asked)
-        self.show(args=("--repo", "b"), code=2)
+            self.assertIn(f"{search} repo:o/a\n", asked)
+        self.assertIn('repo0: repository(owner: "o", name: "a") { nameWithOwner viewerPermission }', asked)
+        self.assertNotIn("repos/o/b/", asked)
+        self.show(args=("--repo", "a"), code=2)
 
     def test_a_missing_answer_never_looks_like_nothing_to_do(self) -> None:
         for broken in ("", "{", '{"data": null}', '{"message": "Bad credentials"}'):

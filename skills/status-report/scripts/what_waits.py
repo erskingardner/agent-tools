@@ -3,9 +3,10 @@
 
 usage: what_waits.py [--repo OWNER/NAME]... [--merged HOURS]
 
-Only reads. Also shows the pull requests of others that wait for your review, and the workflow runs that
-wait for an approval you can give. Looks at every repository unless --repo names some; for approvals that
-means the 40 with the latest pushes. --merged also lists your pull requests that landed in the last HOURS.
+Only reads. Also shows the pull requests of others that wait for your review, the workflow runs that wait
+for an approval you can give, and the pull requests from forks whose checks may not start before somebody
+allows it. Looks at every repository unless --repo names some; for approvals that means the 40 with the
+latest pushes. --merged also lists your pull requests that landed in the last HOURS.
 Exits 1 if GitHub did not answer in full.
 """
 
@@ -25,8 +26,8 @@ query($open: String!, $review: String!, $merged: String!, $first: Int!) {%s
     title url isDraft baseRefName mergeable mergeStateStatus reviewDecision
     autoMergeRequest { enabledAt } mergeQueueEntry { position }
     repository { viewerPermission }
-    latestOpinionatedReviews(first: 20) { nodes { state submittedAt author { login } } }
-    commits(last: 1) { nodes { commit { committedDate statusCheckRollup { contexts(first: 100) { totalCount nodes {
+    latestOpinionatedReviews(first: 20) { nodes { state submittedAt author { login } commit { oid } } }
+    commits(last: 1) { nodes { commit { oid committedDate statusCheckRollup { contexts(first: 100) { totalCount nodes {
       ... on CheckRun { name status conclusion startedAt completedAt
         checkSuite { workflowRun { workflow { name } } } }
       ... on StatusContext { context state createdAt }
@@ -68,21 +69,29 @@ class CannotTell(Exception):
     pass
 
 
-def gh(*args: str) -> tuple[object, str]:
-    """GitHub's answer, and what went wrong if it is not a full one."""
+def gh(*args: str) -> tuple[list, str]:
+    """GitHub's answers, one for each line, and what went wrong if they are not complete."""
     try:
         done = subprocess.run(["gh", "api", *args], capture_output=True, text=True, timeout=60)
-        answer = json.loads(done.stdout or "null")
+        answers = [json.loads(line) for line in done.stdout.splitlines()]
     except (OSError, subprocess.TimeoutExpired, ValueError) as error:
         raise CannotTell(f"Asking GitHub failed: {error}") from error
-    return answer, (done.stderr.strip() or f"gh ended with {done.returncode}") if done.returncode else ""
+    return answers, (done.stderr.strip() or f"gh ended with {done.returncode}") if done.returncode else ""
+
+
+def entries(path: str, part: str = "") -> list[dict]:
+    """All entries of a list, from all of its pages."""
+    answers, problem = gh("--paginate", path, "--jq", f".{part}[]")
+    if problem:
+        raise CannotTell(problem)
+    return answers
 
 
 def ask(repos: list[str], hours: float, now: datetime) -> tuple[dict, list[str]]:
     scope = "".join(f" repo:{repo}" for repo in repos)
     # A search does not complain about a repository that does not exist. Asking for it by name does.
     known = "".join(
-        f"\n  repo{n}: repository(owner: {json.dumps(owner)}, name: {json.dumps(name)}) {{ id }}"
+        f"\n  repo{n}: repository(owner: {json.dumps(owner)}, name: {json.dumps(name)}) {{ nameWithOwner viewerPermission }}"
         for n, (owner, _, name) in enumerate(repo.partition("/") for repo in repos)
     )
     since = f"{now - timedelta(hours=hours):%Y-%m-%dT%H:%M:%SZ}"
@@ -92,30 +101,38 @@ def ask(repos: list[str], hours: float, now: datetime) -> tuple[dict, list[str]]
         "review": f"is:pr is:open archived:false draft:false sort:updated-desc user-review-requested:@me{scope}",
         "merged": f"is:pr is:merged merged:>={since} sort:updated-desc author:@me{scope}",
     }
-    answer, problem = gh("graphql", "-F", f"first={SHOWN}", *(x for key in fields for x in ("-f", f"{key}={fields[key]}")))
-    data = (answer.get("data") if isinstance(answer, dict) else None) or {}
+    answers, problem = gh("graphql", "-F", f"first={SHOWN}", *(x for key in fields for x in ("-f", f"{key}={fields[key]}")))
+    answer = answers[0] if answers else {}
+    data = answer.get("data") or {}
     if not all(data.get(part) for part in ("open", "review", "merged", "viewer")):
         raise CannotTell(f"GitHub did not answer: {problem or answer}")
     return data, [error.get("message", "unknown error") for error in answer.get("errors", [])]
 
 
-def approvals(repo: str, now: datetime) -> tuple[list[str], str]:
-    """The runs of this repository that wait for an approval which you can give."""
+def approvals(repo: dict, now: datetime) -> tuple[list[str], str]:
+    """What waits in this repository for an approval that you can give, and what went wrong if anything did."""
+    name = repo["nameWithOwner"]
+    runs = f"repos/{name}/actions/runs"
+    found = []
     try:
-        runs, problem = gh(f"repos/{repo}/actions/runs?status=waiting&per_page=50")
-        if problem:
-            return [], "" if "HTTP 404" in problem else f"no approvals from {repo}: {problem}"
-        found = []
-        for run in runs["workflow_runs"]:
-            gates, problem = gh(f"repos/{repo}/actions/runs/{run['id']}/pending_deployments")
-            if problem:
-                return found, f"no approvals from {repo}: {problem}"
-            names = [gate["environment"]["name"] for gate in gates if gate["current_user_can_approve"]]
-            if names:
-                found.append(f"  {run['html_url']}  {run['name']}\n      {listed(names)}, for {ago(run['updated_at'], now)}")
-        return found, ""
+        for run in entries(f"{runs}?per_page=100&status=waiting", "workflow_runs"):
+            gates = entries(f"{runs}/{run['id']}/pending_deployments")
+            mine = [gate["environment"]["name"] for gate in gates if gate["current_user_can_approve"]]
+            if mine:
+                found.append(f"  {run['html_url']}  {run['name']}\n      {listed(mine)}, for {ago(run['updated_at'], now)}")
+        if repo["viewerPermission"] in WRITE:
+            # A run that nobody allowed to start stays in this list forever, so only the current commits count.
+            held = {run["head_sha"]: run["created_at"] for run in entries(f"{runs}?per_page=100&status=action_required", "workflow_runs")}
+            prs = entries(f"repos/{name}/pulls?per_page=100") if held else []
+            if forks := [pr for pr in prs if pr["head"]["sha"] in held and not pr["draft"]]:
+                longest = ago(min(held[pr["head"]["sha"]] for pr in forks), now)
+                found.append(
+                    f"  https://github.com/{name}/pulls  Pull requests from forks whose checks may not start yet: {len(forks)}\n"
+                    f"      {', '.join('#%s' % pr['number'] for pr in forks)}, for up to {longest}"
+                )
     except CannotTell as error:
-        return [], f"no approvals from {repo}: {error}"
+        return found, "" if "HTTP 404" in str(error) else f"no approvals from {name}: {error}"
+    return found, ""
 
 
 def ago(when: str | None, now: datetime) -> str:
@@ -133,7 +150,8 @@ def checks(commit: dict) -> list[tuple[str, str, str | None]]:
     """Name, state and time of each check on the last commit. Of one that ran twice, only the last run counts."""
     found: dict[tuple[str, str], tuple[str, str, str | None]] = {}
     nodes = ((commit["statusCheckRollup"] or {}).get("contexts") or {}).get("nodes", [])
-    for node in sorted(nodes, key=lambda node: node.get("startedAt") or node.get("createdAt") or ""):
+    # One without a time has not started yet, so it is the newest.
+    for node in sorted(nodes, key=lambda node: node.get("startedAt") or node.get("createdAt") or "9"):
         if "context" in node:
             state = "IN_PROGRESS" if node["state"] in ("PENDING", "EXPECTED") else node["state"]
             found["", node["context"]] = (node["context"], state, node["createdAt"])
@@ -170,7 +188,9 @@ def look(pr: dict, now: datetime) -> tuple[str, str]:
     for review in pr["latestOpinionatedReviews"]["nodes"]:
         if review["state"] == "CHANGES_REQUESTED":
             who = (review["author"] or {}).get("login", "a deleted account")
-            said.append((PERSON, f"{who} asked for changes {ago(review['submittedAt'], now)} ago"))
+            text = f"{who} asked for changes {ago(review['submittedAt'], now)} ago"
+            answered = (review["commit"] or {}).get("oid") != commit["oid"]
+            said.append((PERSON, f"{text}, and has not looked at the last commit yet") if answered else (REPAIR, text))
     if pr["reviewDecision"] == "REVIEW_REQUIRED":
         said.append((PERSON, "needs an approving review"))
     if gates := those(APPROVAL):
@@ -182,8 +202,6 @@ def look(pr: dict, now: datetime) -> tuple[str, str]:
         said.append((on_its_way, f"running for {since(running)}{optional}: {listed([check[0] for check in running])}"))
     if pr["mergeQueueEntry"]:
         said.append((MOVING, f"place {pr['mergeQueueEntry']['position']} in the merge queue"))
-    elif pr["autoMergeRequest"]:
-        said.append((MOVING, "auto-merge is on"))
     if pr["mergeStateStatus"] == "BEHIND":
         said.append((REPAIR, f"behind {pr['baseRefName']}"))
     unseen = (((commit["statusCheckRollup"] or {}).get("contexts") or {}).get("totalCount") or 0) - SHOWN
@@ -195,6 +213,8 @@ def look(pr: dict, now: datetime) -> tuple[str, str]:
             if all_checks
             else (CHECKS, "no check has started")
         )
+    if pr["autoMergeRequest"]:  # only now, since it does not explain what blocks a pull request
+        said.append((MOVING, "auto-merge is on"))
     if not said and pr["mergeable"] == "UNKNOWN":
         said.append((UNKNOWN, "ask again in a minute"))
     if not said:
@@ -205,7 +225,7 @@ def look(pr: dict, now: datetime) -> tuple[str, str]:
     group = min((group for group, _ in said), key=GROUPS.index)
     if pr["isDraft"]:
         group = DRAFT
-    elif pr["repository"]["viewerPermission"] not in WRITE:
+    elif pr["repository"]["viewerPermission"] not in WRITE and group != REPAIR:
         group = OTHERS
     return group, "; ".join([*(text for _, text in said), f"last commit {ago(commit['committedDate'], now)} ago"])
 
@@ -236,10 +256,10 @@ def main() -> int:
         who = (pr["author"] or {}).get("login", "a deleted account")
         text = f"  {pr['url']}  {pr['title']}\n      by {who}, opened {ago(pr['createdAt'], now)} ago"
         groups.setdefault(REVIEW, []).append(text)
-    repos = options.repo or [
-        repo["nameWithOwner"] for repo in data["viewer"]["repositories"]["nodes"] if repo["viewerPermission"] in WRITE
+    repos = [data[f"repo{n}"] for n in range(len(options.repo)) if data.get(f"repo{n}")] if options.repo else [
+        repo for repo in data["viewer"]["repositories"]["nodes"] if repo["viewerPermission"] in WRITE
     ]
-    with ThreadPoolExecutor(10) as pool:
+    with ThreadPoolExecutor(20) as pool:
         for lines, problem in pool.map(lambda repo: approvals(repo, now), repos):
             if lines:
                 groups.setdefault(APPROVE, []).extend(lines)

@@ -155,8 +155,10 @@ open ones again: a conflict or an outdated branch goes back to its child.
 
 **When a piece is stuck.** If the issue, the code or something the user said
 settles it, answer the child. If not, pause that piece, keep the others going,
-and bring the question to the user with what you recommend. When a second piece
-fails for the same reason, start no more: then the plan is wrong, not the piece.
+and bring the question to the user with what you recommend. Put it on the tracking
+issue in the same moment, and take it off when it is answered: while you go on with
+the rest, nobody can see it anywhere else. When a second piece fails for the same
+reason, start no more: then the plan is wrong, not the piece.
 
 ## 6. Keep the tracking issue true
 
@@ -167,9 +169,6 @@ able to carry on from it alone. After each merge:
 - File what turned up on the way as an issue of its own, and link it: as part of
   this work if the goal needs it, otherwise as a follow-up.
 - Write down what you decided differently from the plan, and why.
-- List what waits for a decision by the user, with what you recommend, until it is
-  answered. While you go on with the rest, this is the only place where somebody
-  else can see it.
 
 If you stop before the end, leave a handover comment: what landed, what is open
 and where (pull request, branch, session), what you decided, and what comes next.
