@@ -194,5 +194,6 @@ After posting, report back in chat **concisely**.
 - Recommend merge
 - Request changes
 - Found serious issues
+- Waiting for the maintainers' decision
 
 Then a brief bullet list of the highest-signal findings (and a link to the PR). No long essay.

@@ -62,7 +62,7 @@ Step 1 reads it, together with what `AGENTS.md`, `CLAUDE.md` and `CONTRIBUTING.m
    | **Own PR** | `author.isOwn: true` | Skip review (GitHub blocks self-review); report status |
    | **Decided before / obsolete** | The policy has settled what it does, or it is no longer needed (read the PRs in `mentionedByMerged`). Drafts too | Run Step 2.6 |
    | **Draft** | `isDraft: true` | Skip (list briefly in final rollup) |
-   | **Unchanged** | `viewerReview.since: "nothing"` | Skip re-review. After `CHANGES_REQUESTED`, or `APPROVED` on a team PR, it waits for its author: only count it. Otherwise it waits for the user: list it again |
+   | **Unchanged** | `viewerReview.since: "nothing"` | Skip re-review. After `CHANGES_REQUESTED`, or `APPROVED` on a team PR, it waits for its author: only count it. Otherwise it waits for the user: list it again, but under **Blocked** if it has a conflict or a failed check by now |
    | **Answered** | `viewerReview.since: "replies"` | Read what `repliesBy` wrote and act on it (Step 2.7) |
    | **Blocked** | `mergeable: CONFLICTING`, `mergeStateStatus: DIRTY`, or `ci.state: FAILING` | Leave in summary only (do not post nagging comments); record the exact blocker, and whether the PR is to blame for it |
    | **Pre-CI External Fork** | `isCrossRepository: true`, `ci.state: ACTION_REQUIRED` | Run **Pre-CI Security & Sanity Gate** (Step 2.1) |
@@ -98,7 +98,7 @@ done
 diff <temp-folder>/<viewerReview.commitOid>.diff <temp-folder>/<headRefOid>.diff
 ```
 
-Are your findings fixed, and is anything new wrong? If the PR's own changes are the same, a one-sentence review with your earlier verdict is enough.
+Are your findings fixed, and is anything new wrong? If the PR's own changes are the same and nobody has answered (`repliesBy` is empty), a one-sentence review with your earlier verdict is enough. If somebody has, see Step 2.7 too.
 
 ### 2.1 Pre-CI external fork gate (`action_required`)
 
@@ -126,7 +126,7 @@ For each external fork PR awaiting workflow approval:
   - Check semver change (patch/minor vs major), dev vs runtime scope, whether it touches crypto/auth/protocol/security-critical dependencies, and that the diff only contains expected manifest/lockfile updates.
   - **Low-risk** (patch/minor, non-sensitive dependency, green CI, clean diff): post a concise approval review via `pr-review` (if required or helpful) and add to **Ready to Merge**.
   - **High-risk** (major bump, crypto/protocol/security dependency, or breaking changelog): review risks/breaking changes, leave a comment/review, and escalate to **Needs Your Decision** (never auto-merge).
-  - A bump of a GitHub Action touches a workflow file, and that alone does not make it high-risk. Check that the pin is the commit of the tag, and say so if no check on the PR runs that workflow.
+  - **GitHub Actions:** Such a bump changes a workflow file, so it always goes to **Needs Your Decision**, unless the policy allows it into the batch. Check that the pin is the commit of the tag, and say so if no check on the PR runs that workflow. If nothing speaks against it, suggest the merge.
 - **Automated release-candidate (RC) / version bump PRs** (e.g., mobile app RC updates):
   - If another skill looks after them (`bump-marmotkit` for MarmotKit and MDK candidates), only report their state.
   - Otherwise verify CI is green, version/tag progression makes sense, and the diff only contains expected RC/version/lockfile/changelog changes with no stray code drift.
@@ -274,7 +274,7 @@ gh pr close <num> --repo <owner/repo> --comment "<confirmed closing comment>"
 
 ### 5.4 Pass the answer on
 
-The authors do not see this conversation. When the user answers a question about a PR, write on the PR what was decided and what its author should do now, in one or two sentences. If a linked issue stays open after its PR was closed, write there how it should be solved instead.
+The authors do not see this conversation. When the user answers a question about a PR, write on the PR what was decided and what its author should do now, in one or two sentences. If a linked issue of this repository stays open after its PR was closed, write there how it should be solved instead. In any other repository, write nothing unless the user agrees to the exact text: other people read it there.
 
 ### 5.5 Remember the decision
 

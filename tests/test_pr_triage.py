@@ -9,14 +9,17 @@ from support import ROOT, RepoTest
 SCRIPT = ROOT / "skills/pr-triage/scripts/fetch_queue.py"
 
 
-def check(name: str, conclusion: str | None, start: str | None, run: str = "", workflow: str | None = "CI", event: str = "pull_request") -> dict:
+def check(
+    name: str, conclusion: str | None, start: str | None, run: str = "", workflow: str | None = "ci.yml", event: str = "pull_request",
+    app: str = "actions",
+) -> dict:
     """A check that began at `start`. The checks of one `run` belong together; by default each one is its own run."""
     return {
         "__typename": "CheckRun", "name": name, "status": "COMPLETED" if conclusion else "QUEUED", "conclusion": conclusion,
         "startedAt": start, "detailsUrl": "",
         "checkSuite": {
-            "id": run or f"{workflow} {event} {start}",
-            "workflowRun": {"event": event, "workflow": {"name": workflow}} if workflow else None,
+            "id": run or f"{workflow} {app} {event} {start}", "app": {"id": app},
+            "workflowRun": {"event": event, "workflow": {"id": workflow}} if workflow else None,
         },
     }
 
@@ -50,7 +53,8 @@ def pull(
         "author": person("author"), "authorAssociation": "CONTRIBUTOR", "isCrossRepository": True, "baseRefName": "main",
         "headRefName": "change", "headRefOid": "head", "mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN",
         "reviewDecision": None, "additions": 1, "deletions": 1, "changedFiles": len(files), "labels": {"nodes": []},
-        "closingIssuesReferences": {"nodes": []}, "timelineItems": {"nodes": [{"source": source} for source in mentions]},
+        "closingIssuesReferences": {"nodes": []},
+        "timelineItems": {"nodes": [None if source is None else {"source": source} for source in mentions]},
         "files": {"nodes": [{"path": path} for path in files]},
         "lastEditedAt": edited[1], "editor": edited[0] and person(edited[0]),
         "viewerReviews": {"nodes": mine}, "reviews": {"nodes": reviews}, "comments": {"nodes": comments},
@@ -101,7 +105,7 @@ class PrTriageTest(RepoTest):
     def test_the_latest_run_of_each_workflow_decides(self) -> None:
         half = "Build (${{ matrix.target }})"
         cases = {
-            "all passed": (pull(check("Test", "SUCCESS", "1"), check("Lint", "SKIPPED", "2", "CI pull_request 1")), "GREEN"),
+            "all passed": (pull(check("Test", "SUCCESS", "1", "one"), check("Lint", "SKIPPED", "2", "one")), "GREEN"),
             "failed": (pull(check("Test", "FAILURE", "1")), "FAILING"),
             "failed, passed in a later run": (pull(check("Test", "SUCCESS", "2"), check("Test", "FAILURE", "1"), rollup="FAILURE"), "GREEN"),
             "passed, failed in a later run": (pull(check("Test", "SUCCESS", "1"), check("Test", "FAILURE", "2")), "FAILING"),
@@ -116,13 +120,26 @@ class PrTriageTest(RepoTest):
             "an earlier run whose last check began late": (
                 pull(check("a", "FAILURE", "1", "old"), check("b", "SUCCESS", "3", "old"), check("a", "SUCCESS", "2", "new")), "GREEN",
             ),
-            "another workflow failed": (pull(check("Test", "SUCCESS", "2"), check("Test", "FAILURE", "1", workflow="Nightly")), "FAILING"),
+            "another workflow failed": (
+                pull(check("Test", "SUCCESS", "2"), check("Test", "FAILURE", "1", workflow="nightly.yml")), "FAILING",
+            ),
             "failed for another event": (
                 pull(check("Test", "SUCCESS", "2"), check("Test", "FAILURE", "1", event="pull_request_target")), "FAILING",
             ),
-            "two apps without a workflow": (
+            "one of an app's checks failed": (
                 pull(check("Test", "SUCCESS", "1"), check("a", "FAILURE", "1", workflow=None), check("b", "SUCCESS", "2", workflow=None)),
                 "FAILING",
+            ),
+            "one of two apps failed": (
+                pull(
+                    check("Test", "SUCCESS", "1"), check("a", "FAILURE", "1", workflow=None, app="x"),
+                    check("a", "SUCCESS", "2", workflow=None, app="y"),
+                ),
+                "FAILING",
+            ),
+            "an app checked again": (
+                pull(check("Test", "SUCCESS", "1"), check("a", "FAILURE", "1", workflow=None), check("a", "SUCCESS", "2", workflow=None)),
+                "GREEN",
             ),
             "failed status": (pull(check("Test", "SUCCESS", "1"), status("deploy", "ERROR")), "FAILING"),
             "pending status": (pull(check("Test", "SUCCESS", "1"), status("deploy", "PENDING")), "PENDING"),
@@ -199,7 +216,8 @@ class PrTriageTest(RepoTest):
 
     def test_merged_pull_requests_that_mention_an_open_one_are_listed(self) -> None:
         landed = {"title": "Same fix", "url": "https://example.com/2", "state": "MERGED"}
-        mentions = (landed, {**landed, "url": "https://example.com/3", "state": "OPEN"}, landed, {})  # {} is an issue
+        # {} is an issue, and None something that the viewer may not see.
+        mentions = (landed, {**landed, "url": "https://example.com/3", "state": "OPEN"}, landed, {}, None)
         self.assertEqual(self.fetch(pull(mentions=mentions))[0]["mentionedByMerged"], [{"url": "https://example.com/2", "title": "Same fix"}])
 
     def test_an_error_from_github_is_not_an_empty_queue(self) -> None:

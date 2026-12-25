@@ -235,10 +235,13 @@ query($owner: String!, $repo: String!, $viewer: String!, $first: Int!, $after: S
                       detailsUrl
                       checkSuite {
                         id
+                        app {
+                          id
+                        }
                         workflowRun {
                           event
                           workflow {
-                            name
+                            id
                           }
                         }
                       }
@@ -313,10 +316,9 @@ def is_bot_author(author: dict[str, Any] | None) -> bool:
     return typename == "Bot" or login.endswith("[bot]") or login in KNOWN_BOT_LOGINS
 
 
-def workflow_of(check: dict[str, Any]) -> tuple[str | None, str | None]:
-    """The workflow of a check and the event that started it, or nothing for a check of another app."""
-    run = (check.get("checkSuite") or {}).get("workflowRun") or {}
-    return (run.get("workflow") or {}).get("name"), run.get("event")
+def workflow_run(check: dict[str, Any]) -> dict[str, Any] | None:
+    """The workflow run that a check belongs to, or nothing for a check of another app."""
+    return (check.get("checkSuite") or {}).get("workflowRun")
 
 
 def latest_checks(contexts: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -327,10 +329,13 @@ def latest_checks(contexts: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """
 
     def source(check: dict[str, Any]) -> tuple[Any, ...]:
-        return workflow_of(check) if workflow_of(check)[0] else ("", check.get("name"))
+        run = workflow_run(check)
+        if run:
+            return run["workflow"]["id"], run["event"]
+        return (check["checkSuite"]["app"] or {}).get("id"), check["name"]
 
     def suite(check: dict[str, Any]) -> str:
-        return (check.get("checkSuite") or {}).get("id") or ""
+        return check["checkSuite"]["id"]
 
     def started(check: dict[str, Any]) -> str:
         return check.get("startedAt") or "9"  # Not started yet, so later than all others.
@@ -389,7 +394,7 @@ def summarize_checks(
         summary_state = "PENDING"
     elif unseen > 0 and rollup_state != "SUCCESS":
         summary_state = "PENDING" if rollup_state in {"PENDING", "EXPECTED"} else "FAILING"
-    elif not passed or (has_workflows and not any(workflow_of(ctx)[0] for ctx in contexts)):
+    elif not passed or (has_workflows and not any(workflow_run(ctx) for ctx in contexts)):
         summary_state = "NONE"  # A review bot's check says nothing about the build and the tests.
     else:
         summary_state = "GREEN"
@@ -553,7 +558,7 @@ def fetch(repo_arg: str | None, limit: int) -> dict[str, Any]:
             if iss
         ]
 
-        mentions = [event["source"] for event in pr["timelineItems"]["nodes"]]
+        mentions = [event["source"] for event in pr["timelineItems"]["nodes"] if event]
         mentioned_by_merged = {m["url"]: m["title"] for m in mentions if m.get("state") == "MERGED"}
 
         formatted_prs.append(
