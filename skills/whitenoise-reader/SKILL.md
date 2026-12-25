@@ -1,6 +1,6 @@
 ---
 name: whitenoise-reader
-description: Query the White Noise V5 audit reader (https://goggles.ipf.dev/v1) to investigate a Marmot/MLS group from MDK audit records. Use when an agent needs a group's per-source epoch history, convergence or fork evidence, Welcome delivery chains, recovery obligations and attempts, or workload counts, or needs to fetch the original audit records behind a finding. Requires a reader bearer token (wnar_...) stored locally.
+description: Investigate a White Noise or Marmot/MLS problem from MDK audit records, either in the audit files that an app exported (white-noise-audit-logs-….zip, white-noise-diagnostic-logs.zip, audit-….jsonl) or with the V5 audit reader (https://goggles.ipf.dev/v1). Use when the user hands over such a file, or asks from logs why a device got hot, an invitation or message did not arrive, or a group is stuck; also when an agent needs a group's per-source epoch history, convergence or fork evidence, Welcome delivery chains, recovery obligations and attempts, or workload counts, or the original audit records behind a finding. The reader requires a bearer token (wnar_...) stored locally; exported files do not.
 ---
 
 Source: https://github.com/erskingardner/agent-tools/tree/master/skills/whitenoise-reader
@@ -8,6 +8,14 @@ Source: https://github.com/erskingardner/agent-tools/tree/master/skills/whitenoi
 If the repository has `.agents/whitenoise-reader.md`, read it before you start: it holds the repository's own rules for this skill, and it wins where the two differ. If the repository has its own `whitenoise-reader` skill in `.agents/skills/` or `.claude/skills/` without the Source line above, stop and follow that one instead.
 
 # White Noise audit reader
+
+The same audit rows can be read in two places:
+
+- **Files that an app exported**: what one device recorded, up to the moment of
+  the export. No token. If you were given files, start with
+  [device-files.md](device-files.md) and come back here for section 6.
+- **The audit reader**: what all devices delivered about one group. The rest of
+  this page.
 
 The audit reader is a read-only, stateless HTTP API over the V5 audit records
 that MDK clients send to the White Noise audit receiver. Each request runs a
