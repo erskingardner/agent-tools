@@ -114,10 +114,10 @@ class ReleaseStateTest(RepoTest):
     def state(self, *apps: str, code: int = 0) -> str:
         return self.run_cmd("python3", SCRIPT, *(apps or ["ios"]), cwd=self.tmp, code=code).stdout
 
-    def wait(self, *looks: str, past: str = "", code: int = 0) -> str:
+    def wait(self, *looks: str, past: str = "", code: int = 0, **answers: object) -> str:
         """What --wait says in the end. A run looks different each time: its status, its conclusion, the approval it
         needs, or nothing at all when GitHub does not answer, or half of an answer."""
-        self.github()
+        self.github(**answers)
         for path in self.tmp.glob("look-*"):
             path.unlink()
         for number, look in enumerate(looks, 1):
@@ -215,6 +215,13 @@ class ReleaseStateTest(RepoTest):
         self.assertIn("Release: failure", self.wait("in_progress", "failure", code=1))
         self.assertIn("Release: success", self.wait("pending", "success"))
         self.assertIn("held up by an earlier run", self.wait("pending", "pending"))
+
+    def test_waiting_says_why_it_ended_even_if_the_jobs_are_unknown(self) -> None:
+        for look, code, reason in (("signing", 0, "needs approval for signing"), ("failure", 1, "Release: failure")):
+            with self.subTest(look):
+                shown = self.wait(look, jobs="{", code=code)
+                self.assertIn(reason, shown)
+                self.assertIn("could not find out about its jobs: ", shown)
 
     def test_waiting_goes_past_an_approval_that_is_being_dealt_with(self) -> None:
         self.assertIn("Release: success", self.wait("signing", "signing", "in_progress", "success", past="signing"))
