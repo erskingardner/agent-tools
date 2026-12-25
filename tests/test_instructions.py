@@ -18,10 +18,9 @@ class SyncInstructionsTest(RepoTest):
     def setUp(self) -> None:
         super().setUp()
         self.home = self.tmp / "home"
-        for name in FILES.values():
-            (self.home / name).parent.mkdir(parents=True)
         self.env["HOME"] = str(self.home)
         self.claude = self.home / FILES["claude"]
+        self.claude.parent.mkdir(parents=True)
         self.private = self.home / ".config/agent-tools/instructions"
 
     def sync(self, code: int = 0) -> str:
@@ -37,11 +36,6 @@ class SyncInstructionsTest(RepoTest):
         self.assertNotIn("<agent-tools>", texts["codex"])
         self.assertEqual(self.sync().count("(ok)"), len(FILES))
 
-    def test_an_agent_that_is_not_installed_gets_no_folder(self) -> None:
-        (self.home / ".pi/agent").rmdir()
-        self.assertNotIn("[pi]", self.sync())
-        self.assertFalse((self.home / ".pi/agent").exists())
-
     def test_the_users_own_text_stays(self) -> None:
         above, below = b"# Mine\n\nWith a Windows line end \r\n", b"\nBelow, with a trailing space \n"
         self.claude.write_bytes(above)
@@ -53,6 +47,11 @@ class SyncInstructionsTest(RepoTest):
         self.assertTrue(text.startswith(above + b"\n<!-- agent-tools: start"))
         self.assertTrue(text.endswith(b"- A new rule\n<!-- agent-tools: end -->\n" + below))
         self.assertEqual(text.count(b"Never wait for"), 1)
+
+    def test_a_file_without_a_final_newline(self) -> None:
+        self.claude.write_text("# Mine")
+        self.sync()
+        self.assertTrue(self.claude.read_text().startswith("# Mine\n\n<!-- agent-tools: start"))
 
     def test_private_rules_come_last_in_the_order_of_their_names(self) -> None:
         self.add_private("machine.md", "- Only here\n")
@@ -76,12 +75,28 @@ class SyncInstructionsTest(RepoTest):
         whole = self.claude.read_text()
         start, end = whole.splitlines()[0], whole.splitlines()[-1]
         self.add_private("all.md", "- New\n")
-        for damaged in (whole.replace(end, ""), whole.replace(start, ""), whole + whole, end + "\n" + start + "\n"):
-            with self.subTest(damaged=damaged[:40]):
+        cases = {
+            "no end": whole.replace(end, ""),
+            "no start": whole.replace(start, ""),
+            "two blocks": whole + whole,
+            "wrong order": f"{end}\n{start}\n",
+            "a second end": f"{end}\n{whole}",
+        }
+        for case, damaged in cases.items():
+            with self.subTest(case):
                 self.claude.write_text(damaged)
                 self.assertIn("marker lines are damaged", self.sync(code=1))
                 self.assertEqual(self.claude.read_text(), damaged)
                 self.assertIn("- New", (self.home / FILES["codex"]).read_text())
+
+    def test_a_marker_in_the_users_own_text_is_text(self) -> None:
+        mine = "It begins with <!-- agent-tools: start -->\nMine\n<!-- agent-tools: end --> closes it.\n"
+        self.claude.write_text(mine)
+        for _ in range(2):
+            self.sync()
+            text = self.claude.read_text()
+            self.assertTrue(text.startswith(mine))
+            self.assertEqual(text.count("Never wait for"), 1)
 
     def test_a_link_stays_a_link_and_the_mode_stays(self) -> None:
         real = self.home / "dotfiles.md"

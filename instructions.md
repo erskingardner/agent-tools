@@ -14,8 +14,9 @@ follow those.
 - **Stay with your own pull requests, branches and worktrees.** Another session may be looking after the others.
 - **A release cannot be taken back.** Tag or publish one only when everything that belongs in it is merged and CI is
   green on exactly that commit.
-- **When the user gives you a rule that should hold from now on, save it for every agent**, not only in your own memory.
-  Add it to `all.md` in `~/.config/agent-tools/instructions/`, or to `machine.md` there if it is only about this
-  machine, and run `<agent-tools>/scripts/sync-skills.sh`. Say that the user's other machines do not have it yet, unless
-  it is only about this one. If it names nobody and nothing private, offer to move it into
-  `<agent-tools>/instructions.md` with a pull request, because that file reaches every machine.
+- **When the user gives you a rule for all future work, save it for every agent**, not only in your own memory. A rule
+  about one repository belongs in that repository's instructions. One about this machine goes into `machine.md` in
+  `~/.config/agent-tools/instructions/`, any other into `all.md` there. Then run
+  `<agent-tools>/scripts/sync-skills.sh`. Nothing copies `all.md` to the user's other machines, so say that they do not
+  have the rule yet. If it names nobody and nothing private, offer to move it into `<agent-tools>/instructions.md` with
+  a pull request, because that file reaches every machine.
