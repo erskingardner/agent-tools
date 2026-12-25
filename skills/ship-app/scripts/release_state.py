@@ -126,7 +126,11 @@ def output(command: str, *args: str) -> str:
 
 
 def api(*args: str) -> dict:
-    return json.loads(output("gh", "api", *args))
+    answer = output("gh", "api", *args)
+    try:
+        return json.loads(answer)
+    except ValueError:
+        raise CannotTell("GitHub's answer was cut off or is not JSON") from None
 
 
 def runs(app: App, workflow: str, filters: str) -> list[dict]:
@@ -197,7 +201,7 @@ def staging(app: App, develop: str, mdk: dict) -> list[str]:
     """The last staging build, and the runs after it."""
     later = []
     for run in runs(app, app.staging, f"per_page={RUNS}"):
-        build = built(app, run) if run["conclusion"] == "success" else None
+        build = built(app, run) if run["status"] == "completed" else None
         if build is None:
             nothing = "built nothing, " if run["conclusion"] == "success" else ""
             later.append(f"            later run: {nothing}{told(run)}")
@@ -208,7 +212,7 @@ def staging(app: App, develop: str, mdk: dict) -> list[str]:
         newer = f"newer on develop: https://github.com/{app.repo}/compare/{commit[:8]}...develop"
         return [
             f"staging     {name} from {commit[:8]} with {marmotkit(pin, mdk)}",
-            f"            made by {run['html_url']}, done {run['updated_at']}",
+            f"            made by {run['name']}: {told(run)}",
             f"            {'nothing newer on develop' if commit == develop else newer}",
             *later,
         ]
@@ -216,15 +220,21 @@ def staging(app: App, develop: str, mdk: dict) -> list[str]:
 
 
 def built(app: App, run: dict) -> tuple[str, str] | None:
-    """The commit a green staging run built and what that build is called, or None if it built nothing."""
+    """The commit a staging run built and what that build is called, or None if it built nothing.
+
+    How the run ended does not say: a green one may have had nothing to do, and one that failed may
+    have done so after the build was out.
+    """
     if app is APPS["android"]:  # it may have built an older commit than its own
         artifacts = api(f"repos/{app.repo}/actions/runs/{run['id']}/artifacts")["artifacts"]
         commits = [found[1] for found in (APK.fullmatch(artifact["name"]) for artifact in artifacts) if found]
         return (commits[0], f"staging-{commits[0][:7]}") if commits else None
-    upload = {step["name"]: step for job in jobs(app.repo, run) for step in job["steps"]}[UPLOAD]
-    if upload["conclusion"] != "success":
+    steps = {step["name"]: step for job in jobs(app.repo, run) for step in job["steps"]}
+    if UPLOAD not in steps and run["conclusion"] != "success":
+        return None  # it ended before it got there
+    if steps[UPLOAD]["conclusion"] != "success":
         return None
-    return run["head_sha"], f"{upload['started_at'][:10].replace('-', '')}.{run['run_number']}"
+    return run["head_sha"], f"{steps[UPLOAD]['started_at'][:10].replace('-', '')}.{run['run_number']}"
 
 
 def production(app: App, master: str) -> list[str]:
@@ -282,7 +292,7 @@ def wait(repo: str, number: str, past: str | None, every: float) -> bool:
     if gates:
         print(f"needs approval for {', '.join(gates)}")
     if held:
-        print("held up by another run of the same workflow, which may itself wait for an approval")
+        print("held up by an earlier run in the same concurrency group, which may itself wait for an approval")
     return run["conclusion"] in (None, "success")
 
 

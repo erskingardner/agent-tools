@@ -41,9 +41,10 @@ repository. What to test is in `docs/manual-release-testing.md`.
   waits.
 - **For the user:** moving the build from the internal track to production in
   the Play Console. Agents have no access.
-- **Zapstore.** Start it with `expected_version` and `confirmation="PUBLISH
-  ZAPSTORE <version>"`, and approve `zapstore-production` only after the user's
-  yes. It is out when the receipt of the run says `verified_public`. A red run
+- **Zapstore.** Start it after the tag, which names the tested build; without
+  one, name it with `build_run_id` and `manifest_sha256`. It also needs
+  `expected_version` and `confirmation="PUBLISH ZAPSTORE <version>"`. Approve
+  `zapstore-production` only after the user's yes. It is out when the receipt of the run says `verified_public`. A red run
   may still have published: `pending`, `submission_unknown` and `unresolved` do
   not mean that it failed. Never submit again then. Start the workflow with
   `verify_only: true`, and follow the pipeline document from there.

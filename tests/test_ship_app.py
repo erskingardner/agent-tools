@@ -101,7 +101,12 @@ class ReleaseStateTest(RepoTest):
             */matching-refs/*) cat tags ;;
             *) echo "HTTP 404: $*" >&2; exit 1 ;;
             esac""")
-        self.fake_cli("curl", """echo '{"version":"2026.12.7"}'""")
+        self.fake_cli("curl", """case "$*" in
+            *itunes*) echo '{"version":"2026.12.7"}' ;;
+            *appcast*) echo "<sparkle:version>35</sparkle:version> <sparkle:shortVersionString>2026.12.21<
+                             <sparkle:version>34</sparkle:version> <sparkle:shortVersionString>2026.12.20<" ;;
+            *play.google*) echo '[null,[[["2026.12.20"]]' ;;
+            esac""")
         (self.tmp / "looks").write_text("0")
 
     def state(self, *apps: str, code: int = 0) -> str:
@@ -109,7 +114,7 @@ class ReleaseStateTest(RepoTest):
 
     def wait(self, *looks: str, past: str = "", code: int = 0) -> str:
         """What --wait says in the end. A run looks different each time: its status, its conclusion, the approval it
-        needs, or nothing at all when GitHub does not answer."""
+        needs, or nothing at all when GitHub does not answer, or half of an answer."""
         self.github()
         for path in self.tmp.glob("look-*"):
             path.unlink()
@@ -118,7 +123,7 @@ class ReleaseStateTest(RepoTest):
             status = look if look in ("pending", "in_progress") else "completed" if finished else "waiting"
             if look:
                 seen = {**run(34, conclusion=look if finished else None), "status": status}
-                (self.tmp / f"look-{number}").write_text(json.dumps(seen))
+                (self.tmp / f"look-{number}").write_text("{" if look == "half" else json.dumps(seen))
             (self.tmp / f"approval-{number}").write_text(json.dumps(approval(look)))
         link = "https://github.com/marmot-protocol/whitenoise-android/actions/runs/34"
         return self.state("--wait", link, "--every", "0", *(["--past", past] if past else []), code=code)
@@ -132,8 +137,15 @@ class ReleaseStateTest(RepoTest):
         self.assertIn("later run: built nothing, success, for main at bbbbbbbb", shown)
         self.github()
         self.assertIn("nothing newer on develop", self.state())
-        self.github(staging=runs(run(34, conclusion="failure")))
-        self.assertRegex(self.state(), r"staging     no build in the last \d+ runs\n +later run: failure")
+        self.github(staging=runs(run(34, conclusion="cancelled")), jobs={"jobs": []})
+        self.assertRegex(self.state(), r"staging     no build in the last \d+ runs\n +later run: cancelled")
+
+    def test_a_build_that_is_out_counts_even_if_its_run_failed_later(self) -> None:
+        self.github(staging=runs(run(35, conclusion="failure"), run(34, OLD)))
+        self.assertRegex(self.state(), r"staging     20261224.35 from bbbbbbbb .*\n +made by Release: failure")
+        size = {"artifacts": [{"name": f"apk-size-staging-35-{NEW}"}]}
+        self.github(**{"graphql": branches(app=GRADLE), "staging": runs(run(35, conclusion="failure")), "artifacts-35": size})
+        self.assertIn("staging     staging-bbbbbbb from bbbbbbbb", self.state("android"))
 
     def test_an_android_run_may_build_an_older_commit_or_no_app(self) -> None:
         size = {"artifacts": [{"name": "whitenoise-staging-v8a-release-34-aaaaaaa"}, {"name": f"apk-size-staging-34-{OLD}"}]}
@@ -146,6 +158,17 @@ class ReleaseStateTest(RepoTest):
     def test_the_version_is_the_one_of_the_app_and_not_of_its_tests(self) -> None:
         self.github()
         self.assertIn("master      cccccccc is 2026.12.18 (61)", self.state())
+
+    def test_it_shows_the_app_whose_repository_it_runs_in_or_all(self) -> None:
+        self.github(graphql=branches(app=PROJECT + GRADLE))
+        everything = self.run_cmd("python3", SCRIPT, cwd=self.tmp).stdout
+        self.assertEqual(re.findall(r"^== (\w+)$", everything, re.M), ["ios", "mac", "android"])
+        self.assertIn("public      App Store: 2026.12.7\n", everything)
+        self.assertIn("public      update feed: 2026.12.21 (35)\n", everything)
+        self.assertIn("public      Google Play: 2026.12.20\n", everything)
+        self.git(self.tmp, "init", "-q")
+        self.git(self.tmp, "remote", "add", "origin", "git@github.com:marmot-protocol/whitenoise-mac.git")
+        self.assertEqual(re.findall(r"^== (\w+)$", self.run_cmd("python3", SCRIPT, cwd=self.tmp).stdout, re.M), ["mac"])
 
     def test_it_says_what_became_of_a_candidate(self) -> None:
         for label, commit, became in (
@@ -186,10 +209,10 @@ class ReleaseStateTest(RepoTest):
 
     def test_waiting_ends_when_somebody_is_needed(self) -> None:
         self.assertIn("needs approval for signing", self.wait("in_progress", "signing"))
-        self.assertIn("Release: success", self.wait("in_progress", "", "success"))
+        self.assertIn("Release: success", self.wait("in_progress", "", "half", "success"))
         self.assertIn("Release: failure", self.wait("in_progress", "failure", code=1))
         self.assertIn("Release: success", self.wait("pending", "success"))
-        self.assertIn("held up by another run", self.wait("pending", "pending"))
+        self.assertIn("held up by an earlier run", self.wait("pending", "pending"))
 
     def test_waiting_goes_past_an_approval_that_is_being_dealt_with(self) -> None:
         self.assertIn("Release: success", self.wait("signing", "signing", "in_progress", "success", past="signing"))

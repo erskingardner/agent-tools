@@ -169,9 +169,8 @@ feed of the Mac app, and every `v*` tag, because it starts publishing. Nothing
 but you stops it: on Android a tag does not even need an approval.
 
 1. **Finish everything else first.** The checks on the build's commit passed, no
-   fix for it is open, and you know how the last release ended in every channel.
-   Check that `origin/master` is still the commit that was tested, because on
-   iOS and Mac `just tag-release` takes whatever is there.
+   fix for it is open, `origin/master` is still that commit, and you know how
+   the last release ended in every channel.
 2. **Ask once, with the whole list**: app, version, build number, commit and
    MarmotKit; who tested this build, or that nobody did, and every problem
    still open; the channels in their order; the release notes; and what cannot
@@ -181,11 +180,16 @@ but you stops it: on Android a tag does not even need an approval.
    about the work up to here. The yes is for this build and these channels. A
    new build, another channel or a new problem needs a new one. If nobody is
    watching this run, stop here and leave the list as your question.
-4. **One channel after the other**, in that order. Check each before the next.
-   If one fails, stop and say what is public by now. Never move or delete a
-   tag, and never push another one to repair the first. If only the publishing
-   workflow is broken, repair that and start it again for the same tag. If the
-   app is, the fix gets its own build, its own test and its own yes.
+4. **Push only the commit that they said yes to.** `just tag-release` tags what
+   `origin/master` is by then, and something may have been merged since. The tag
+   is only on your machine until you push it, so first compare `git rev-parse
+   '<tag>^{commit}'` with the commit in the list. If it is another one, delete
+   that tag on your machine and ask again.
+5. **One channel after the other**, in that order. Check each before the next.
+   If one fails, stop and say what is public by now. Never move or delete a tag
+   that was pushed, and never push another one to repair the first. If only the
+   publishing workflow is broken, repair that and start it again for the same
+   tag. If the app is, the fix gets its own build, its own test and its own yes.
 
 ## 6. Afterwards
 
