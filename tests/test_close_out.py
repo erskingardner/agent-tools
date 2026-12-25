@@ -97,7 +97,8 @@ class CloseOutTest(RepoTest):
         self.git(self.origin, "switch", "-q", "feature")
         self.commit(self.origin, {"other.txt": "pushed by somebody else\n"})
         self.git(self.origin, "switch", "-q", "master")
-        self.assertIn("kept origin/feature", self.close_out("--remove", "feature"))
+        for args in (["feature"], ["--remove", "feature"]):
+            self.assertIn("origin/feature stays: it has commits", self.close_out(*args))
         self.assertEqual(self.branches(self.origin), ["feature", "master"])
         self.assertEqual(self.branches(self.repo), ["master"])
 
@@ -109,11 +110,15 @@ class CloseOutTest(RepoTest):
             self.git(self.repo, "worktree", "remove", str(self.tmp / name))
             self.git(self.repo, "branch", "-q", "-D", name)
         self.assertFalse(unmerged.exists())
-        shown = self.close_out("--remove", "mistyped", "unmerged", "feature", code=1)
-        self.assertIn("NOT FOUND mistyped", shown)
+        shown = self.close_out("--remove", "unmerged", "feature", code=1)
         self.assertIn("KEEP unmerged: its last commit", shown)
         self.assertIn("REMOVE feature: in #7", shown)
         self.assertEqual(self.branches(self.origin), ["master", "unmerged"])
+
+    def test_a_name_that_is_no_branch_does_not_stop_the_others(self) -> None:
+        self.squash_merge(self.branch("feature"))
+        self.assertIn("NOT FOUND mistyped", self.close_out("--remove", "mistyped", "feature", code=1))
+        self.assertEqual(self.branches(self.origin), ["master"])
 
     def test_a_local_branch_named_like_the_remote_one_proves_nothing(self) -> None:
         tree = self.branch("feature")
@@ -198,7 +203,9 @@ class CloseOutTest(RepoTest):
         self.squash_merge(tree)
         head = self.git(tree, "rev-parse", "HEAD")
         self.pull_requests(merged={7: head}, stacked={8: head})
-        self.assertIn("kept origin/feature: #8", self.close_out("--remove", "feature"))
+        self.assertIn("origin/feature stays: #8", self.close_out("--remove", "feature"))
+        self.assertEqual(self.branches(self.repo), ["master"])
+        self.assertIn("KEEP feature: #8", self.close_out("--remove", "feature", code=1), "now it is all that is left")
         self.assertEqual(self.branches(self.origin), ["feature", "master"])
 
     def test_a_worktree_on_an_unmounted_disk_is_kept(self) -> None:

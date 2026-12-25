@@ -77,6 +77,17 @@ def where_landed(branch: str, tip: str, default: str) -> str | None:
     return None
 
 
+def remote_branch(branch: str, tip: str) -> tuple[str, str]:
+    """The remote branch's last commit ("" if there is none), and why it has to stay, if it does."""
+    pushed = run("git", "ls-remote", "origin", f"refs/heads/{branch}").partition("\t")[0]
+    if pushed and not contains(tip, pushed):
+        return pushed, "it has commits that yours does not"
+    if pushed and (stacked := pull_requests("open", "base", branch)):
+        # GitHub closes a pull request whose base branch goes away.
+        return pushed, f"#{stacked[0]['number']} is open and based on it"
+    return pushed, ""
+
+
 def main() -> int:
     remove = "--remove" in sys.argv
     branches = [arg for arg in sys.argv[1:] if arg != "--remove"]
@@ -95,6 +106,8 @@ def main() -> int:
             print(f"NOT FOUND {branch}: there is no such branch here or on origin")
             continue
         landed = where_landed(branch, tip, default)
+        pushed, remote_stays = remote_branch(branch, tip) if landed else ("", "")
+        only_remote = ref.startswith("refs/remotes/")
         reasons, ignored = [], []
         # Asking GitHub took a moment, and other agents work in this repository too.
         if position(branch) != (ref, tip, tree):
@@ -103,6 +116,8 @@ def main() -> int:
             reasons.append("it is the default branch")
         elif landed is None:
             reasons.append(f"its last commit {tip[:9]} is not on {default} or in a merged pull request")
+        if only_remote and remote_stays:
+            reasons.append(remote_stays)
         if tree and not tree.exists():
             reasons.append(f"its worktree {tree} is not there; its disk may be unmounted")
         elif tree:
@@ -124,6 +139,8 @@ def main() -> int:
         print(f"{'REMOVE' if remove else 'CAN GO'} {branch}: {landed}{f'; worktree {tree}' if tree else ''}")
         if ignored and tree != main_checkout:
             print(f"  ignored files that go with the worktree: {', '.join(ignored)}")
+        if remote_stays:
+            print(f"  origin/{branch} stays: {remote_stays}")
         if not remove:
             continue
 
@@ -139,19 +156,10 @@ def main() -> int:
         # but it does not look whether somebody has the branch checked out.
         if position(branch)[2]:
             raise RuntimeError(f"kept {branch}: somebody checked it out just now")
-        if ref.startswith("refs/heads/"):
+        if not only_remote:
             run("git", "update-ref", "--no-deref", "-d", ref, tip, cwd=main_checkout)
             succeeds("git", "config", "--remove-section", f"branch.{branch}")
-
-        pushed = run("git", "ls-remote", "origin", f"refs/heads/{branch}").partition("\t")[0]
-        if not pushed:
-            continue
-        if not contains(tip, pushed):
-            print(f"  kept origin/{branch}: it has commits that yours does not")
-        elif stacked := pull_requests("open", "base", branch):
-            # GitHub closes a pull request whose base branch goes away.
-            print(f"  kept origin/{branch}: #{stacked[0]['number']} is open and based on it")
-        else:
+        if pushed and not remote_stays:
             lease = f"--force-with-lease=refs/heads/{branch}:{pushed}"
             run("git", "push", "--quiet", lease, "origin", f":refs/heads/{branch}", cwd=main_checkout)
     return 1 if kept else 0
