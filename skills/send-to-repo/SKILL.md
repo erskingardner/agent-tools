@@ -41,9 +41,9 @@ function, the error):
 
 - Issues and pull requests, open and closed.
 - Sessions. In T3 Code, `t3_project_list` shows who has the repository, on this
-  machine and on each one in `t3_environment_links`. Give `t3_thread_search` the
-  project's id. Without it, only the project you are in is searched, and no result
-  means nothing.
+  machine and on each one in `t3_environment_links`. Run `t3_thread_search` for
+  each of them, with that project's id. Without the id, only the project you are
+  in is searched, and no result means nothing.
 
 | What you find | What you do |
 | --- | --- |
@@ -88,7 +88,8 @@ to, or quote the lines that matter.
   nothing from a private repository, and no names of people. What the session
   needs of that goes into its message.
 - A security hole that is still open goes through the repository's private
-  reporting, never into a public issue.
+  reporting. Stop there and tell the user: in a public repository, an issue or a
+  session that opens a pull request would tell everybody about it.
 - The issue appears under the user's name. In a repository that is not theirs or
   their team's, show them the text and file it only after their yes.
 
@@ -112,7 +113,8 @@ with `t3_thread_launch`:
   ```text
   Use the land-change skill on <issue link>.
   The user asked for this: "<their words, with what they said about merging>".
-  <What the issue could not say in public.>
+  Not public, so keep it out of commits, tests, pull requests and comments:
+  <what the issue could not say>
   ```
 
 - **Several issues** for one repository go to one session, which uses `fan-out` if
@@ -124,14 +126,15 @@ example when Git cannot log in there.
 
 **If something here waits for the result,** make sure that something wakes this
 thread: `notifyOnCompletion` for a new session, or `t3_thread_wait` with
-`untilDelegatedWorkSettled` for one that you wrote to. Its run may end before there
-is a pull request; then wait for it again. When there is one, watch that until it
-merges (`land-change`, "Wait so that something wakes you"). Do not rely on the
-other session to report back: its machine may not be able to reach this one.
+`untilDelegatedWorkSettled` for one that you wrote to. Then read what the session
+says. Bring an answer, a question or an obstacle to the user, and wait again only
+if it is still at work. Once there is a pull request, watch that until it merges
+(`land-change`, "Wait so that something wakes you"). Do not rely on the other
+session to report back: its machine may not be able to reach this one.
 
 If your host cannot start sessions, or no machine has the repository, file the
-issue and give the user one line to paste: "Use the land-change skill on <link>".
-If there is no issue, give them the brief in one Markdown code block.
+issue and give the user the same message to paste, in a Markdown code block. If
+there is no issue, the block holds the brief.
 
 ## 5. Report, and go on
 
