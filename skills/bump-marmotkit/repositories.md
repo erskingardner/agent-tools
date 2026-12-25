@@ -19,9 +19,10 @@ point a bump there.
 
 - The bump pull request is the only one into `develop` that runs the full test
   suite in CI. Any other pull request there runs only the static checks.
-- Merge a bump whatever its impact, once `Full CI` has passed on its head. If the
-  branch holds more than the workflow's own commits, both reviewers must also have
-  said merge on that head. So repeat the review after each fix, before you push.
+- Merge a bump whatever its impact, once `Full CI` has passed on its head. If
+  commits were added to the workflow's own, both reviewers must also have said
+  merge on them as they are now: repeat the review after each fix, before you
+  push. A newer pin from `just sync-rc` needs no new review.
 - One branch serves every candidate. The workflow replaces it until the first
   commit made by hand. From then on it only comments, and you move the branch
   to the newest candidate with `just sync-rc`.

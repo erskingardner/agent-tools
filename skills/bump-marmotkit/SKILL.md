@@ -134,9 +134,9 @@ what you touched. Look at how many tests ran: a filter that matches nothing
 passes too. If the machine is already loaded above 1.5 per core, leave the
 heavy builds to CI and say so.
 
-Get your repair reviewed with `review-local`. One round is enough here, unless
-it leads to a large fix or repositories.md wants both verdicts on the head.
-Commit signed, and push everything in one go: the runners are few, and every
+Commit your repair signed, and get it reviewed with `review-local`. One round is
+enough here, unless it leads to a large fix or repositories.md wants both
+reviewers to say merge. Push everything in one go: the runners are few, and every
 push starts the full checks again.
 
 Then wait for the checks, and sort what fails now as in step 3. One failure
