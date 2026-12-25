@@ -34,10 +34,12 @@ the user asks you for it in this thread.
 This holds for issues, for comments, and for messages to sessions, new or
 already at work.
 
-- **A security hole that is still open** in a public repository goes through that
-  repository's private reporting and nowhere else: no issue, no comment and no
-  message to a session, because each of them can end in a public pull request.
-  Report it there, tell the user, and stop.
+- **A security hole that is still open** goes through the repository's private
+  reporting and nowhere else, in a private repository too: no issue, no comment
+  and no message to a session, because each of them can end in a pull request that
+  others read. Report it there, tell the user, and stop. If the repository has no
+  private reporting (GitHub offers it only in public ones), give the user the
+  report instead.
 - **Private details.** See who can read the repository (`gh repo view <owner/repo>
   --json visibility`). What you write in a public one contains no logs, ids, keys
   or messages of real users, nothing from a private repository, and no names of
