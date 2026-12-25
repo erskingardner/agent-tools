@@ -37,57 +37,73 @@ Run it in the repository, or give it `owner/repo`. It shows the newest
 candidate, the pin, the pull request and its checks, and ends with one of:
 
 - `wait:` There is nothing to do now. Report that line and stop.
-- `start:` No workflow has looked at the candidate yet. Run the command it
-  shows, wait for the pull request's checks (land-change, "Wait so that
-  something wakes you"), and run the script again.
-- `act:` It needs you.
+- `start:` The repository's bump workflow has not looked at the candidate yet.
+  Run the command it shows, wait for the pull request's checks (land-change,
+  "Wait so that something wakes you"), and run the script again.
+- `act:` It needs you. If the bump workflow failed, there may be no pull
+  request yet: read the run's log, start it again once if the cause has passed,
+  and otherwise report what is broken.
 
 Then read the repository's `AGENTS.md` and its part of
-[repositories.md](repositories.md), and make sure you are the only one on it:
+[repositories.md](repositories.md), and make sure you are the only one on it.
 
-- Another session may have started on the same pull request. Look at its latest
-  comments and commits, and at your host's threads if it lists them. If one is
-  at work, stop.
+- Look at the pull request's latest comments and commits, and at your host's
+  threads if it lists them. If another session is at work on it, stop. That it
+  is assigned to your own account does not tell you.
 - If a person's review asks for changes, stop and report, unless the user or
   the repository calls that reviewer advisory.
 - Otherwise claim it: `gh pr edit <pr> --add-assignee @me`.
 
-## 2. See what really changed
+The script also lists open pull requests for older candidates. Everything below
+is about the newest one, so get there first; repositories.md says how. Read the
+older pull request on the way: a repair on it is often the one you need. If you
+cherry-pick it and its patch stays the same, its review still counts.
 
-MDK describes every candidate against its last *stable* release: the impact,
-the "breaking changes" in the pull request, and, on its `rc-meta` branch,
-`rc/integration-notes.md` and `rc/signature_delta.json`. From the second
-candidate on, most of that is in the app already.
+## 2. See what changed
 
-What counts is the step from the candidate that is pinned now. The diff of the
-generated bindings in the pull request shows the calls that changed. The link
-that the script prints shows MDK's commits in between; look there for changes
-in behavior, which no signature shows, and for storage migrations. Then read
-the integration notes for just those parts.
+If checks failed, read their logs first; the script links them. They tell you
+what to look for, and one cause often fails many tests.
+
+MDK describes a candidate against its last *stable* release: the impact, the
+breaking changes in the pull request, and `rc/integration-notes.md` on its
+`rc-meta` branch. If the pin is the candidate that became that release, this is
+your step exactly. Otherwise much of it is in the app already, and what counts
+is the step from the pinned candidate:
+
+- **Calls that changed**: the diff of the generated bindings in the pull
+  request.
+- **Behavior that changed**, which no signature shows: MDK's commits in between
+  (the script prints the link). There can be hundreds. Search them and the
+  notes for the call that fails and for the words of the error.
+- **New storage migrations.** The notes also list old migration files that were
+  edited. The new ones do not exist at the pinned commit.
 
 ## 3. Sort every failure
 
-Read the logs of all failed checks before you fix the first. Each failure is
-one of these:
+Judge each failing test by itself, not the job it runs in. It is one of these:
 
-- **Not from the bump.** It also fails on the base branch, or it is in code
-  that never reaches MDK, such as a test on a fake runtime. Say why on the pull
-  request and rerun the failed job once. If it fails again, it is not a flake.
+- **Not from the bump.** It also fails without it, it is a known flake, or it
+  never reaches MDK, such as a test on a fake runtime. Say why on the pull
+  request and rerun the failed job once. If the same test fails again, look
+  closer.
+- **A repair.** The app has to call something differently, handle a new case or
+  expect a new value, or a test relied on something that MDK never promised.
+  That is step 4.
 - **A regression in MDK.** The app uses MDK as documented, and the result is
-  now wrong. Prove it: run the same test ten times on the old pin and ten times
-  on the new one. Do not build a way around it in the app. Search MDK's open
-  issues; if nobody has reported it, file it with the two versions and commits,
-  the counts and the smallest steps that show it. MDK's issues are public:
-  leave out everything from real accounts, devices and logs. Link the issue on
-  the pull request, and hand over (step 6).
+  now wrong. Prove it: run that one test at least ten times on the base branch,
+  which has the old pin, and as often on the bump. It is worth a heavy local
+  build. Then check in MDK's own docs that it promises what the test expects.
+  Do not build a way around it in the app. Search MDK's open issues, and if
+  nobody has reported it, file it, with both versions and commits, the counts
+  and the smallest steps that show it. You may file issues there, but not change
+  MDK from here. They are public: leave out everything from real accounts,
+  devices and logs. Link the issue on the pull request.
 - **A decision.** Somebody has to choose what the user sees or what the app
   does: a new state, its words, a changed default. Ask it on the pull request,
-  with your recommendation, and hand over.
-- **A repair.** The app has to call something differently, handle a new case,
-  or expect a new value in a test. That is step 4.
+  with your recommendation.
 
-One bump can have all four. Do the repairs anyway: it saves the next session
-from finding the same errors again.
+A regression or a decision stops the merge, but not the repairs: make those,
+then hand over (step 6). The next session then starts from them.
 
 ## 4. Repair
 
@@ -95,8 +111,7 @@ Work on the pull request's own branch, in your own worktree and with the full
 history (never a shallow fetch).
 
 - Never edit the pin or the generated bindings by hand. The repository's sync
-  command writes both. Use it also to move this branch to a newer candidate
-  that comes out while you work.
+  command writes both. Use it also to move the branch to a newer candidate.
 - Fix what does not compile before you look at failing tests: one changed type
   can hide the rest.
 - Give a new case in an exhaustive `switch` or `when` the meaning that MDK
@@ -112,26 +127,32 @@ with the issue that tracks it if there is one. If the user asked you to take
 it in as well, repair first, then add it to the same branch. Settle with the
 user what people will see before you build it.
 
-## 5. Check, review, push once
+## 5. Check, review, push, and look again
 
 Run the checks that [repositories.md](repositories.md) and `AGENTS.md` name for
 what you touched. Look at how many tests ran: a filter that matches nothing
-passes too. If the machine is already loaded above 1.5 per core, do not add a
-heavy build to it; leave that to CI and say so.
+passes too. If the machine is already loaded above 1.5 per core, leave the
+heavy builds to CI and say so.
 
-Then get your repair reviewed with `review-local`. One round is enough here,
-unless it leads to a large fix. Commit signed, and push everything in one go:
-the runners are few, and every push starts the full checks again.
+Get your repair reviewed with `review-local`. One round is enough here, unless
+it leads to a large fix. Commit signed, and push everything in one go: the
+runners are few, and every push starts the full checks again.
+
+Then wait for the checks, and sort what fails now as in step 3. One failure
+often hides the next.
 
 ## 6. Merge, or hand over
 
-Merge it yourself (squash, `--match-head-commit <sha>`) only when every check
-passed on its head, there are no conflicts, and one of these is true:
+Merge it yourself (squash, `--match-head-commit <sha>`) only if all of this is
+true:
 
-- the impact is `none` or `patch`, and there are only the workflow's own
-  commits on the branch;
-- the repository's rules let you merge more than that, as marmot-agents does;
-- the user told you to.
+- it pins the candidate you looked at, and has no conflicts;
+- every check passed on its head;
+- no regression and no decision from step 3 is open, even if a rerun came out
+  green;
+- the impact is `none` or `patch` and there are only the workflow's own commits
+  on the branch, or the repository's rules let you merge more than that, or the
+  user told you to merge.
 
 In every other case it waits for a person. Say on the pull request, in a few
 lines, what changed for the app, what you repaired, and the one question that
@@ -151,20 +172,5 @@ Your report starts with where it stands: merged, or the question. Then what
 changed for the app, what you repaired, issues you filed, and what is new in
 MDK and not used yet.
 
-## Run it on a schedule
-
-A scheduler that can run a command first, and starts the agent only if that
-exits 0, brings an agent to each candidate within minutes and costs nothing in
-between. Give it this command, in the repository's folder, every 30 minutes:
-
-```sh
-python3 ~/.claude/skills/bump-marmotkit/scripts/pending_bump.py --gate
-```
-
-It starts the repository's bump workflow as soon as MDK has published, and an
-agent when the pull request's checks are done: one for each candidate. The
-prompt can be short: "Use the bump-marmotkit skill in this repository."
-
-In T3 Code the command is the scheduled task's "Gate script", which only the
-user can fill in. Until it is there, keep the task to once a day, because every
-run starts an agent.
+To let a schedule start this skill when MDK publishes, see
+[schedule.md](schedule.md).

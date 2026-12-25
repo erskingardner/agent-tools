@@ -1,7 +1,9 @@
 # What differs between the repositories
 
 Each repository's `AGENTS.md` and the guides it names have the details. If one
-of them says something else than this page, follow the repository.
+of them says something else than this page, follow the repository. One thing
+holds everywhere: you may file an issue in MDK, also where you are told to leave
+the MDK repository alone.
 
 | | Base | Bump branch | Pin and bindings | Moves the pin |
 | --- | --- | --- | --- | --- |
@@ -17,12 +19,11 @@ point a bump there.
 
 - The bump pull request is the only one into `develop` that runs the full test
   suite in CI. Any other pull request there runs only the static checks.
-- The workflow replaces the branch with each new candidate until the first
+- One branch serves every candidate. The workflow replaces it until the first
   commit made by hand. From then on it only comments, and you move the branch
-  with `just sync-rc`.
+  to the newest candidate with `just sync-rc`.
 - Check with `just checks` and `just test-only <Suite...>` for the suites your
-  repair touches (`AGENTS.md` has a table), then `just precommit` before the
-  merge.
+  repair touches (`AGENTS.md` has a table).
 - iOS: also run `CancellableSubscriptionAdapterTests` and
   `RuntimeOwnershipTests`. They check the native side of the generated
   subscriptions, which the compiler cannot. A subscription type that the app
@@ -36,8 +37,12 @@ point a bump there.
 
 ## whitenoise-android
 
-- The pull request opens as a draft, and a draft runs only the fast checks. The
-  workflow opens no newer one while it is open.
+- Each candidate has its own branch, and the workflow opens no pull request
+  while an older one is open. If the open one is for an older candidate and is
+  not ready to merge, close it, which retires that version, start the workflow
+  again (`gh workflow run marmotkit-rc-bump.yml --ref develop`), and carry the
+  repairs over.
+- The pull request opens as a draft, and a draft runs only the fast checks.
 - Follow `docs/updating-marmotkit.md`: what to read before you apply a pin, and
   what evidence the pull request needs when the ZIP does not list its features.
 - A new version needs its `For MarmotKit <version>, ...` entry in
@@ -49,12 +54,23 @@ point a bump there.
 
 ## marmot-agents
 
+- Each candidate has its own branch and pull request, opened even while an older
+  one is open. A repair on the older one does not come along. Look there first.
 - A bump that only moves the pin merges itself after CI's full tier. One that
   is still open needs you: a check failed, or the description names something
   "to finish by hand", such as MDK's `[patch]` entries, which move together
   with the pin.
-- Your push starts only the pull request's own checks. Start the full tier
-  yourself: `gh workflow run ci.yml --ref <branch> -f tier=full`.
-- `tools/ci/check_pr_trailers.py` checks the trailers your commit needs.
+- The pin is only a commit. The commit titles on MDK's `rc-meta` branch say
+  which candidate it is. There are no generated bindings: if Clippy passed, no
+  call that this repository uses has changed.
+- Whether a test also fails without the bump: the open "Flaky job tracker"
+  issue names known flakes. The hourly canary runs on `master` are green even
+  when they test nothing, because `master` has not moved. Only a run that has the
+  test's own job counts.
+- Your push starts the pull request's own checks, which include Clippy, the
+  Rust tests and the simulator. Start the full tier as well: `gh workflow run
+  ci.yml --ref <branch> -f tier=full`. Both have to pass.
+- `tools/ci/check_pr_trailers.py` checks the trailers your commit needs. They
+  must be true for this candidate, also on a repair you cherry-picked.
 - After one review round and a green full tier you may merge a repair without
   asking, but only while `state.json` on the `tree-state` branch says `green`.

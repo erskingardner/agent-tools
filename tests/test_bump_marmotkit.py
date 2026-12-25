@@ -2,6 +2,7 @@
 
 import json
 import time
+from collections.abc import Callable
 
 from support import ROOT, RepoTest
 
@@ -14,29 +15,40 @@ def ago(hours: float) -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - hours * 3600))
 
 
-def pin(candidate: tuple[str, str]) -> dict:
-    return {"object": {"text": f"mdk-sha: {candidate[1]}\nmdk-tag: marmotkit-v{candidate[0]}\n"}}
+def marmot_version(candidate: tuple[str, str]) -> str:
+    return f"mdk-sha: {candidate[1]}\nmdk-tag: marmotkit-v{candidate[0]}\n"
 
 
-def check(result: str | None = "SUCCESS", hours: float = 1, name: str = "Full CI") -> dict:
-    """A check that ended this long ago or, without a result, started then."""
-    ended = ago(hours) if result else None
-    return {"name": name, "conclusion": result, "startedAt": ago(hours), "completedAt": ended, "checkSuite": None}
+def cargo_toml(candidate: tuple[str, str]) -> str:
+    return f'mdk = {{ git = "https://github.com/marmot-protocol/mdk.git", rev = "{candidate[1]}" }}\n'
 
 
-def commit(login: str, message: str = "Fix a call site") -> dict:
-    return {"commit": {"message": message, "author": {"name": login, "user": {"login": login}}}}
+def check(result: str | None = "SUCCESS", hours: float | None = 1, name: str = "Tests", event: str = "pull_request") -> dict:
+    """A check that ended this long ago or, without a result, started then. With no hours it waits for a runner."""
+    started = ago(hours) if hours is not None else None
+    suite = {"updatedAt": ago(0), "workflowRun": {"event": event, "workflow": {"name": "CI"}}}
+    return {"name": name, "url": f"https://example.com/{name}", "conclusion": result, "startedAt": started,
+            "completedAt": started if result else None, "checkSuite": suite}
 
 
-THE_BUMP = commit("bot-owner", "Pin MarmotKit\n\nMarmotKit-RC-Bump: true")
+def status(state: str) -> dict:
+    return {"context": "Bot", "url": None, "state": state, "createdAt": ago(1)}
+
+
+def commit(login: str, message: str = "Fix a call site", user: bool = True) -> dict:
+    return {"commit": {"message": message, "author": {"name": login, "user": {"login": login} if user else None}}}
+
+
+THE_BUMP = commit("token-owner", "Pin MarmotKit\n\nMarmotKit-RC-Bump: true")
+A_BOTS_BUMP = commit("github-actions[bot]", "Bump pinned MDK", user=False)
 
 
 def proposal(*checks: dict, moves_to: tuple[str, str] = NEW, commits: tuple = (THE_BUMP,), assignees: tuple = (),
-             mergeable: str = "MERGEABLE", pushed: float = 9, number: int = 7) -> dict:
+             mergeable: str = "MERGEABLE", pushed: float = 9, number: int = 7, pin: Callable = marmot_version) -> dict:
     head = {
         "oid": "c" * 40,
         "committedDate": ago(pushed),
-        "file": pin(moves_to),
+        "file": {"object": {"text": pin(moves_to)}},
         "statusCheckRollup": {"contexts": {"nodes": checks}} if checks else None,
     }
     return {
@@ -52,19 +64,17 @@ def proposal(*checks: dict, moves_to: tuple[str, str] = NEW, commits: tuple = (T
 
 class PendingBumpTest(RepoTest):
     def github(self, *proposals: dict, pinned: tuple[str, str] = OLD, newest: tuple[str, str] = NEW,
-               run: tuple[str, str | None] | None = ("completed", "success"), down: bool = False) -> None:
+               run: tuple[str, str | None] | None = ("completed", "success"), down: bool = False,
+               pin: Callable = marmot_version, branch: str = "automation/marmotkit-rc") -> None:
         """What GitHub answers. `run` is the bump workflow's last run since the newest candidate came out."""
-        feed = json.dumps({"version": newest[0], "source_sha": newest[1], "impact": "minor"})
-        published = {"history": {"nodes": [{"committedDate": ago(10)}]}, "file": {"object": {"text": feed}}}
-        branches = [
-            {"name": name, "associatedPullRequests": {"nodes": [pr]}}
-            for name, pr in zip(("automation/marmotkit-rc", "automation/marmotkit-rc-2"), proposals)
-        ]
+        feed = {"version": newest[0], "source_sha": newest[1], "impact": "minor", "baseline_tag": "v0.24.0"}
+        published = {"history": {"nodes": [{"committedDate": ago(10)}]}, "file": {"object": {"text": json.dumps(feed)}}}
+        branches = [{"name": f"{branch}-{pr['number']}", "associatedPullRequests": {"nodes": [pr]}} for pr in proposals]
         self.answer("graphql", {"data": {
             "viewer": {"login": "me"},
             "mdk": {"ref": {"target": published}},
             "repository": {
-                "defaultBranchRef": {"name": "develop", "target": {"file": pin(pinned)}},
+                "defaultBranchRef": {"name": "develop", "target": {"file": {"object": {"text": pin(pinned)}}}},
                 "refs": {"nodes": branches},
             },
         }})
@@ -105,28 +115,41 @@ class PendingBumpTest(RepoTest):
         self.assert_waits("its checks have not finished")
         self.github(proposal(check(), check(None, name="Lint")))
         self.assert_waits("its checks have not finished")
+        self.github(proposal(check(), status("PENDING")))
+        self.assert_waits("its checks have not finished")
         self.github(proposal(check(hours=5), check(None, hours=4, name="Lint")))
         self.assert_acts("its checks have stalled")
         self.github(proposal(check(), check("FAILURE", name="Lint")))
         self.assert_acts("checks failed")
-        self.github(proposal(check("CANCELLED", hours=2), check(), check("SKIPPED", name="Lint")))
+        self.github(proposal(check(), check("SKIPPED", name="Lint"), status("SUCCESS")))
         self.assert_acts("every check passed")
         self.github(proposal(pushed=0, mergeable="CONFLICTING"))
         self.assert_acts("#7 has conflicts")
 
+    def test_a_check_that_ran_again_counts_once(self) -> None:
+        self.github(proposal(check("CANCELLED", hours=2), check()))
+        self.assert_acts("every check passed")
+        self.github(proposal(check(None, hours=None), check("FAILURE")))
+        self.assert_waits("its checks have not finished")
+        self.github(proposal(check("FAILURE", hours=2, event="workflow_dispatch"), check()))
+        self.assertIn("failed: CI / Tests (workflow_dispatch) https://example.com/Tests", self.pending(code=0))
+
     def test_a_bump_that_merges_itself_gets_the_time_to(self) -> None:
-        for hours, code in ((0.1, 1), (1, 0)):
-            self.github(proposal(check(hours=hours)))
-            graphql = (self.tmp / "graphql.json").read_text()
-            (self.tmp / "graphql.json").write_text(graphql.replace("automation/marmotkit-rc", "mdk-rc/v0.25.0-rc.2"))
-            self.pending(code=code, repository=AGENTS)
+        def assert_exit(code: int, hours: float, *commits: dict) -> None:
+            pr = proposal(check(hours=hours), commits=commits, pin=cargo_toml)
+            self.github(pr, pin=cargo_toml, branch="mdk-rc/v0.25.0-rc")
+            self.assertIn(f"{AGENTS} pins aaaaaaaa on develop", self.pending(code=code, repository=AGENTS))
+
+        assert_exit(1, 0.1, A_BOTS_BUMP)
+        assert_exit(0, 1, A_BOTS_BUMP)
+        assert_exit(0, 0.1, A_BOTS_BUMP, commit("me"))  # the workflow merges only its own commit
 
     def test_somebody_elses_bump_is_left_alone(self) -> None:
         self.github(proposal(check(), commits=(THE_BUMP, commit("teammate"))))
         self.assert_waits("teammate is working on #7")
-        self.github(proposal(check(), assignees=("teammate",)))
+        self.github(proposal(check(), assignees=("me", "teammate")))
         self.assert_waits("teammate is working on #7")
-        self.github(proposal(check(), commits=(THE_BUMP, commit("me")), assignees=("me", "teammate")))
+        self.github(proposal(check(), commits=(THE_BUMP, commit("me")), assignees=("me",)))
         self.assert_acts("every check passed")
 
     def test_the_bump_workflow_comes_before_an_agent(self) -> None:
@@ -182,8 +205,8 @@ class PendingBumpTest(RepoTest):
     def test_the_repository_is_the_one_it_runs_in(self) -> None:
         self.github(pinned=NEW)
         repo = self.clone_of("app", {"app.txt": "one\n"})
-        for url in ("https://github.com/marmot-protocol/whitenoise-mac.git", "git@github.com:marmot-protocol/whitenoise-mac"):
-            self.git(repo, "remote", "set-url", "origin", url)
+        for url in ("https://github.com/{}.git", "git@github.com:{}"):
+            self.git(repo, "remote", "set-url", "origin", url.format("marmot-protocol/whitenoise-mac"))
             shown = self.run_cmd("python3", SCRIPT, cwd=repo, code=1).stdout
             self.assertIn("marmot-protocol/whitenoise-mac pins 0.25.0-rc.2 on develop", shown)
         self.git(repo, "remote", "set-url", "origin", "https://github.com/someone/else.git")

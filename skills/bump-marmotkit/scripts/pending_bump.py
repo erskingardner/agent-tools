@@ -81,8 +81,9 @@ query($owner: String!, $name: String!, $pin: String!, $branches: String!) {
         head: commits(last: 1) { nodes { commit { oid committedDate
           file(path: $pin) { object { ... on Blob { text } } }
           statusCheckRollup { contexts(first: 100) { nodes {
-            ... on CheckRun { name conclusion startedAt completedAt checkSuite { workflowRun { workflow { name } } } }
-            ... on StatusContext { context state createdAt }
+            ... on CheckRun { name url conclusion startedAt completedAt
+              checkSuite { updatedAt workflowRun { event workflow { name } } } }
+            ... on StatusContext { context url: targetUrl state createdAt }
           } } }
         } } }
       } }
@@ -146,11 +147,12 @@ def look(name: str) -> Seen:
         pin=base["target"]["file"]["object"]["text"],
         proposals=proposals,
     )
-    print(f"MDK's newest candidate: {seen.version} ({commit[:8]}, {newest['impact']}), published {seen.published}")
+    print(f"MDK's newest candidate: {seen.version} ({commit[:8]}), published {seen.published}")
     print(f"{name} pins {label(seen.pin)} on {seen.base}")
     pinned = PINNED.search(seen.pin)
     if pinned and commit not in seen.pin:
         print(f"MDK's changes since: https://github.com/marmot-protocol/mdk/compare/{pinned.group(1)}...{commit}")
+        print(f"MDK's impact ({newest['impact']}) and notes are about everything since {newest['baseline_tag']}")
     for pr in proposals:
         print(f"Pull request for {label(pin_in(pr))}: {pr['url']}{' (draft)' if pr['isDraft'] else ''}")
     return seen
@@ -172,7 +174,7 @@ def decide(name: str, seen: Seen, now: float) -> tuple[str, str]:
     if seen.commit in seen.pin:
         return "wait", f"{seen.version} is pinned already"
     pr = seen.proposals[0] if seen.proposals else None
-    others = others_on(pr, seen.me) if pr else []
+    others = sorted((assignees(pr) | authors_by_hand(pr)) - {seen.me}) if pr else []
     if others:
         return "wait", f"{', '.join(others)} is working on #{pr['number']}"
     if pr and seen.commit in pin_in(pr):
@@ -192,15 +194,17 @@ def decide(name: str, seen: Seen, now: float) -> tuple[str, str]:
     return "wait", f"the bump workflow chose not to propose {seen.version}: {run['html_url']}"
 
 
-def others_on(pr: dict, me: str) -> list[str]:
-    """Who else is working on it: the assignees, unless `me` is one, and everyone who added commits."""
-    assigned = {node["login"] for node in pr["assignees"]["nodes"]}
-    people = set() if me in assigned else assigned
-    for node in pr["commits"]["nodes"]:
-        author = node["commit"]["author"]
-        if "MarmotKit-RC-Bump: true" not in node["commit"]["message"] and not author["name"].endswith("[bot]"):
-            people.add((author["user"] or {}).get("login") or author["name"])
-    return sorted(people - {me})
+def assignees(pr: dict) -> set[str]:
+    return {node["login"] for node in pr["assignees"]["nodes"]}
+
+
+def authors_by_hand(pr: dict) -> set[str]:
+    """Who added commits to the workflow's own. Those carry a trailer, or a bot's name."""
+    return {
+        (commit["author"]["user"] or {}).get("login") or commit["author"]["name"]
+        for commit in (node["commit"] for node in pr["commits"]["nodes"])
+        if "MarmotKit-RC-Bump: true" not in commit["message"] and not commit["author"]["name"].endswith("[bot]")
+    }
 
 
 def on_the_proposal(pr: dict, repo: Repo, now: float) -> tuple[str, str]:
@@ -208,11 +212,11 @@ def on_the_proposal(pr: dict, repo: Repo, now: float) -> tuple[str, str]:
     commit = pr["head"]["nodes"][0]["commit"]
     checks = checks_on(commit)
     print(f"Checks on {commit['oid'][:8]}: {len(checks)}")
-    for name, (outcome, _) in sorted(checks.items()):
-        if outcome != "passed":
-            print(f"  {outcome}: {name}")
-    outcomes = {outcome for outcome, _ in checks.values()}
-    still_for = now - max([when(commit["committedDate"]), *(moved for _, moved in checks.values())])
+    for check in checks:
+        if check.outcome != "passed":
+            print(f"  {check.outcome}: {check.name} {check.url}")
+    outcomes = {check.outcome for check in checks}
+    still_for = now - max([when(commit["committedDate"]), *(check.moved for check in checks)])
     if pr["mergeable"] == "CONFLICTING":
         return "act", f"#{pr['number']} has conflicts"
     if not checks or "running" in outcomes:
@@ -221,28 +225,42 @@ def on_the_proposal(pr: dict, repo: Repo, now: float) -> tuple[str, str]:
         return "act", "its checks have stalled"
     if "failed" in outcomes:
         return "act", "checks failed"
-    if repo.merges_itself and still_for < MERGE_TAKES:
+    if repo.merges_itself and not authors_by_hand(pr) and still_for < MERGE_TAKES:
         return "wait", "every check passed, and the bump workflow is about to merge it"
     return "act", "every check passed"
 
 
-def checks_on(commit: dict) -> dict[str, tuple[str, float]]:
-    """Each check's newest outcome ("passed", "failed" or "running"), and when it last started or ended."""
-    checks: dict[str, tuple[str, float]] = {}
+class Check(NamedTuple):
+    name: str
+    outcome: str  # "passed", "failed" or "running"
+    moved: float  # when it last started or ended
+    url: str
+
+
+def checks_on(commit: dict) -> list[Check]:
+    """The checks on a commit, each with its newest result.
+
+    A workflow that ran again for the same event replaces its earlier run. Runs for
+    different events, such as a push and a start by hand, count side by side."""
+    newest: dict[str, tuple[float, Check]] = {}
     for node in (commit["statusCheckRollup"] or {"contexts": {"nodes": []}})["contexts"]["nodes"]:
         if "context" in node:
-            name, result, moved = node["context"], node["state"], node["createdAt"]
+            name, result, started, moved = node["context"], node["state"], node["createdAt"], node["createdAt"]
         else:
-            run = (node["checkSuite"] or {}).get("workflowRun")
-            name = f"{run['workflow']['name']} / {node['name']}" if run else node["name"]
-            result, moved = node["conclusion"], node["completedAt"] or node["startedAt"] or commit["committedDate"]
+            name, result, started = node["name"], node["conclusion"], node["startedAt"]
+            moved = node["completedAt"] or started or node["checkSuite"]["updatedAt"]
+            run = node["checkSuite"]["workflowRun"]
+            if run:
+                name = f"{run['workflow']['name']} / {name} ({run['event']})"
         if result in (None, "PENDING", "EXPECTED"):
             outcome = "running"
         else:
             outcome = "passed" if result in ("SUCCESS", "NEUTRAL", "SKIPPED") else "failed"
-        if name not in checks or checks[name][1] <= when(moved):
-            checks[name] = (outcome, when(moved))
-    return checks
+        check = Check(name, outcome, when(moved), node["url"] or "")
+        order = when(started) if started else float("inf")  # one that waits for a runner is the newest
+        if name not in newest or newest[name][0] <= order:
+            newest[name] = (order, check)
+    return [check for _, check in sorted(newest.values(), key=lambda pair: pair[1].name)]
 
 
 def when(stamp: str) -> float:
@@ -273,7 +291,7 @@ class Memory:
         self.path.write_text(json.dumps(values) + "\n")
 
 
-def gate(name: str, memory: Memory, now: float) -> bool:
+def gate(name: str, now: float) -> bool:
     """Whether a scheduler should start an agent now."""
     try:
         seen, todo, why = find_out(name, now)
@@ -283,10 +301,12 @@ def gate(name: str, memory: Memory, now: float) -> bool:
             todo, why = "wait", f"started the bump workflow for {seen.version}"
     except CannotTell as error:
         print(f"Could not find out: {error}")
+        memory = Memory(name)
         if now - memory.looked < BLIND:
             return False
         memory.save(looked=now)
         return True
+    memory = Memory(name)  # not earlier: an agent may have said --done while GitHub was answering
     memory.save(looked=now)
     if todo == "act" and memory.done == seen.version:
         todo, why = "wait", f"an agent is done with {seen.version}"
@@ -321,21 +341,22 @@ def main() -> int:
     name = args.repository or this_repository()
     if name not in REPOS:
         parser.error(f"{name} is not one of {', '.join(REPOS)}")
-    memory, now = Memory(name), time.time()
+    now = time.time()
     if args.done:
         version = VERSION.search(args.done)
         if not version:
             parser.error(f"{args.done} is not a release candidate")
-        memory.save(done=version.group(), started=0.0)
+        Memory(name).save(done=version.group(), started=0.0)
         print(f"Noted: nothing is left to do for {version.group()} in {name}")
         return 0
     if args.gate:
-        return 0 if gate(name, memory, now) else 1
+        return 0 if gate(name, now) else 1
     try:
         _, todo, why = find_out(name, now)
     except CannotTell as error:
         print(f"Could not find out: {error}")
         return 2
+    memory = Memory(name)
     if now - memory.started < AGENT_HAS:
         print(f"The schedule started an agent for {memory.candidate} at {clock(memory.started)}")
     print(f"{todo}: {why}")
