@@ -35,14 +35,16 @@ the store, the transport.
   `assertThrows(Exception::class.java)`, `runCatching { ... }.isFailure`.
 - Negatives before the work ran:
   - in `runTest`, a launched coroutine starts only when the test suspends or
-    calls `runCurrent()` or `advanceUntilIdle()`. The latter does not wait for
-    `backgroundScope`; `advanceTimeBy(...)` runs that too;
+    calls `runCurrent()` or `advanceUntilIdle()`. For delayed work in
+    `backgroundScope`, `advanceUntilIdle()` is not enough: use
+    `advanceTimeBy(...)`;
   - in Robolectric, work posted to the main looper waits for
     `shadowOf(Looper.getMainLooper()).idle()`.
 - Assertions nobody waits for: a failure inside `Thread { }` or in a scope that
   the test does not own (`CoroutineScope(Dispatchers.Default).launch`) does not
   fail this test. With coroutines-test on the classpath, the next `runTest`
-  fails for it with `UncaughtExceptionsBeforeTest`: look at the tests before.
+  fails instead, with `UncaughtExceptionsBeforeTest`. Run alone, that one
+  passes. The `Suppressed:` lines of its trace name the culprit.
 - Mocks supplying the behavior: relaxed mocks, and
   `unitTests.isReturnDefaultValues = true`. With it every Android method
   returns null, 0 or false, so `assertFalse(TextUtils.isEmpty(name))` always
@@ -53,8 +55,9 @@ the store, the transport.
   `recordPaparazzi...`) that nobody looked at.
 - Source readers that cannot fail: `substringAfter(marker)` returns the whole
   text when the marker is gone. Fail when the marker is missing.
-- Real time: `Thread.sleep`, and `delay` on `Dispatchers.IO` or `Default`,
-  which `runTest` does not skip. Inject the dispatcher.
+- Real time: `delay` on `Dispatchers.IO` or `Default`, which `runTest` does not
+  skip, and `Thread.sleep`, which in `runBlocking` blocks the very coroutine
+  the test waits for. Inject the dispatcher.
 - Dead tests: `@Ignore`, `@Disabled`, an `assumeTrue` that never holds in CI,
   and `androidTest` classes that CI only compiles.
 
@@ -84,6 +87,7 @@ and lists of tests that own screenshots.
 ## Baseline
 
 ```sh
+SCRATCH=<your scratch directory>
 ./gradlew :<module>:test<Variant>UnitTest --rerun --continue \
   > "$SCRATCH/<module>-baseline.log" 2>&1; echo "exit=$?"
 cp -R <module>/build/test-results "$SCRATCH/<module>-results"
@@ -96,12 +100,15 @@ A build unit is a module's test task.
 ## Coverage
 
 - Kover: `./gradlew :<module>:koverXmlReport<Variant>`, or
-  `koverLog<Variant>` for the total. To compare a suite with its keeper, put
-  the filter into the same call, and the report covers those tests only:
+  `koverLog<Variant>` for the total. Leave out `<Variant>` in a module that is
+  not Android. A red test means no report.
+- To compare a suite with its keeper, put the filter into the same call, and
+  the report covers those tests only:
   `./gradlew :<module>:test<Variant>UnitTest --tests '*Foo*' :<module>:koverXmlReport<Variant>`.
 - The Android plugin's own report (`enableUnitTestCoverage = true`,
   `create<Variant>UnitTestCoverageReport`) shows 0% for code that only
-  Robolectric tests run. Kover counts it. With the plugin, set this first:
+  Robolectric tests run. Kover counts it. With the plugin, set this in the
+  `android` block first:
 
 ```kotlin
 testOptions.unitTests.all {

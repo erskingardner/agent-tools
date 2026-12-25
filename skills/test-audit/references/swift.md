@@ -32,7 +32,9 @@ xcrun xcresulttool get test-results summary --path "$SCRATCH/run.xcresult" |
   jq '{result, totalTestCount, failedTests, skippedTests}'
 ```
 
-`swift test --filter <regex>` exits 0 without a match too, but warns.
+`swift test --filter <regex>` exits 0 without a match too, but warns. It
+prints one count for XCTest (`Executed ...`) and one for Swift Testing (`Test
+run with ...`), which includes skipped tests.
 
 ## Seams
 
@@ -115,8 +117,9 @@ xcrun xcresulttool get test-results tests \
   --path "$SCRATCH/baseline.xcresult" > "$SCRATCH/tests.json"
 ```
 
-Each `Test Case` node has a `nodeIdentifier`, a `result` and
-`durationInSeconds`. A build unit is a test bundle with its host app.
+Leave out `-testPlan` if the scheme has none. Each `Test Case` node has a
+`nodeIdentifier`, a `result` and `durationInSeconds`. A build unit is a test
+bundle with its host app.
 
 ## Coverage
 
@@ -132,6 +135,6 @@ xcrun xccov view --archive --json "$SCRATCH/baseline.xcresult"  # per line
   does.
 - For a package, `xcodebuild` reports 0 of 0 lines for the library. Use
   `swift test --enable-code-coverage`, then `swift test --show-codecov-path`
-  for the JSON file.
+  for the JSON file. Only its files under `Sources/` count.
 - To compare a suite with its keeper, run each alone into a result bundle of
   its own.

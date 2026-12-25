@@ -29,7 +29,8 @@ places:
   they are measurements, not goals.
 
 For a whole package or subsystem, read [CAMPAIGN.md](CAMPAIGN.md) before
-starting.
+starting. If it has only a few test files, the marks of step 3 and the gaps of
+step 5 are enough.
 
 ## Repository rules come first
 
@@ -96,6 +97,9 @@ check the [retention bar](#retention-bar) first.
   the guard removed. Let the work run first.
 - **Assertions nobody waits for.** An assertion in a thread, task or callback
   that the test does not await. When it fails, the test has already passed.
+- **One-sided data.** A filter, search or permission check tested only with
+  input it lets through. It passes when the check is gone. Add what must stay
+  out.
 - **Unreachable rejections.** A negative case whose input the production path
   never produces, or that a sibling guard rejects first.
 - **Mocks supplying the asserted behavior.** A mock network, clock or
@@ -123,7 +127,8 @@ check the [retention bar](#retention-bar) first.
 - **Misleading names.** The name promises behavior the inputs or assertions
   never exercise. Judge a test by its assertions, not its name.
 - **Dead tests.** Skipped or ignored with no recipe, CI job or documented
-  manual command that runs it.
+  manual command that runs it, or never found by the runner. Compare the
+  number of tests that ran with the test functions in the source.
 
 ## Retention bar
 
@@ -201,7 +206,8 @@ release build never runs the way the tests do.
 
 ## Audit evidence
 
-Discovery is read-only, and its candidates are reported before any edit.
+Discovery is read-only, and its candidates are reported before any edit. Try a
+mutation or a proposed test in a scratch copy.
 Record for each candidate:
 
 - the exact test, and the failure it detects today;
