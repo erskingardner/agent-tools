@@ -128,6 +128,11 @@ class ReviewLocalTest(RepoTest):
         review, log = ((round_["OUT_DIR"] / f"opencode.{kind}").read_text() for kind in ("md", "log"))
         self.assertEqual(review, "Reviewer: opencode seat, model `c/works:free#high`, general\n\nVERDICT: merge\n")
         self.assertEqual(log, "=== b/out of * usage:free#high\n=== b/out of * usage:free#high failed (exit 0 or no VERDICT line)\n=== c/works:free#high\n")
+        (self.tmp / "models").write_text("numes/b/out of * usage:free\n")
+        round_ = self.prepare("opencode", "--round", 1)
+        self.launch("opencode", round_)
+        self.assertIn("model `b/out of * usage:free#high`, general\n", (round_["OUT_DIR"] / "opencode.md").read_text())
+        self.check("opencode", round_, code=1)
         (self.tmp / "models").write_text("numes/a/paid\n")
         self.launch("opencode", self.prepare("opencode", "--round", 1), code=1)
 
