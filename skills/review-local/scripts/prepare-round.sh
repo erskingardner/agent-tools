@@ -7,6 +7,7 @@
 # usage: prepare-round.sh <seat-a> [<seat-b>] --round n [--role general | proof]
 #                         [--arbiter] [--arbiter-approved | --user-approved]
 #                         [--context file] [--notes file] [--base ref]
+#                         [--no-fetch | --fetch]
 #   seat       codex | claude | antigravity | cursor | opencode; one seat only to
 #              replace a seat that could not run, or for an Arbiter (see SKILL.md)
 #   --role     what a single seat does. Of two seats, the first always does the
@@ -22,6 +23,9 @@
 #   --context  what the change is for: the issue text or the user's request
 #   --notes    later rounds only: previous findings and the author's answers
 #   --base     defaults to the remote's default branch (origin/HEAD)
+#   --no-fetch skip `git fetch` (by default, fetch is also skipped when --base
+#              is a local ref/commit or FETCH_HEAD is newer than 300s)
+#   --fetch    always fetch the base branch from origin even if FETCH_HEAD is fresh
 #
 # Run from inside the repository. Prints shell assignments for REVIEW_DIR,
 # OUT_DIR, BASE, HEAD_SHA and ROUND.
@@ -31,7 +35,7 @@ set -euo pipefail
 round_limit=3
 
 usage() {
-  echo "usage: prepare-round.sh <seat-a> [<seat-b>] --round n [--role general | proof] [--arbiter] [--arbiter-approved | --user-approved] [--context file] [--notes file] [--base ref]" >&2
+  echo "usage: prepare-round.sh <seat-a> [<seat-b>] --round n [--role general | proof] [--arbiter] [--arbiter-approved | --user-approved] [--context file] [--notes file] [--base ref] [--no-fetch | --fetch]" >&2
   exit 2
 }
 
@@ -49,11 +53,14 @@ role=""
 mode=review
 user_approved=0
 arbiter_approved=0
+fetch_mode=auto
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --arbiter) mode=arbiter; shift; continue ;;
     --arbiter-approved) arbiter_approved=1; shift; continue ;;
     --user-approved) user_approved=1; shift; continue ;;
+    --no-fetch) fetch_mode=never; shift; continue ;;
+    --fetch) fetch_mode=always; shift; continue ;;
   esac
   [[ $# -ge 2 ]] || usage
   case "$1" in
@@ -131,17 +138,53 @@ if [[ -z "$context_file" ]]; then
   echo "warning: no --context; reviewers cannot judge whether the change is needed" >&2
 fi
 
-git fetch --quiet origin
-if [[ -z "$base_ref" ]]; then
-  base_ref="$(git symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null || true)"
+resolve_base_ref() {
   if [[ -z "$base_ref" ]]; then
-    for candidate in origin/main origin/master; do
-      if git rev-parse --verify --quiet "$candidate" >/dev/null; then
-        base_ref=$candidate
-        break
-      fi
-    done
+    base_ref="$(git symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null || true)"
+    if [[ -z "$base_ref" ]]; then
+      for candidate in origin/main origin/master; do
+        if git rev-parse --verify --quiet "$candidate" >/dev/null; then
+          base_ref=$candidate
+          break
+        fi
+      done
+    fi
   fi
+}
+
+fetch_head_is_fresh() {
+  local ttl="${REVIEW_LOCAL_FETCH_TTL:-300}"
+  [[ "$ttl" =~ ^[1-9][0-9]*$ ]] || return 1
+  local git_dir fetch_head mtime now
+  git_dir="$(git rev-parse --git-common-dir 2>/dev/null || true)"
+  fetch_head="$git_dir/FETCH_HEAD"
+  [[ -f "$fetch_head" ]] || return 1
+  mtime="$(stat -f %m "$fetch_head" 2>/dev/null || stat -c %Y "$fetch_head" 2>/dev/null || echo 0)"
+  now="$(date +%s)"
+  (( now - mtime < ttl ))
+}
+
+resolve_base_ref
+need_fetch=0
+case "$fetch_mode" in
+  always) need_fetch=1 ;;
+  never) need_fetch=0 ;;
+  auto)
+    if [[ -z "$base_ref" ]] || ! git rev-parse --verify --quiet "$base_ref" >/dev/null; then
+      need_fetch=1
+    elif [[ "$base_ref" == origin/* ]] && ! fetch_head_is_fresh; then
+      need_fetch=1
+    fi
+    ;;
+esac
+
+if [[ $need_fetch -eq 1 ]]; then
+  if [[ "$base_ref" == origin/* ]]; then
+    git fetch --quiet --no-tags origin "${base_ref#origin/}"
+  else
+    git fetch --quiet --no-tags origin
+  fi
+  resolve_base_ref
 fi
 if [[ -z "$base_ref" ]]; then
   echo "cannot find the base branch; pass --base" >&2
@@ -338,6 +381,17 @@ EOF
 # check-seat.sh copies this into the record it keeps.
 printf '"repo":"%s","head":"%s","round":%s' "${repo_name//[^A-Za-z0-9._-]/}" "$head_sha" "$round" > "$review_dir/.round"
 
+# Compute shared diff, commits and base repo rules once instead of once per seat.
+shared_input="$review_dir/.shared-input"
+mkdir "$shared_input"
+git diff --no-ext-diff --no-textconv -M -C "$base" "$head_sha" > "$shared_input/change.diff"
+git log --reverse --format=fuller --no-ext-diff --no-textconv \
+  "${commit_patches[@]}" "$base..$head_sha" > "$shared_input/commits.txt"
+# From the base, not the head: a change must not loosen its own review.
+if git cat-file -e "$base:.agents/review-local.md" 2>/dev/null; then
+  git show "$base:.agents/review-local.md" > "$shared_input/repo-rules.md"
+fi
+
 roles=("${role:-general}" proof)
 [[ $mode == review ]] || roles=(arbiter arbiter)
 for i in "${!seats[@]}"; do
@@ -346,9 +400,10 @@ for i in "${!seats[@]}"; do
   git worktree add --quiet --detach "$review_dir/$seat" "$head_sha"
   input="$review_dir/$seat-input"
   mkdir "$input"
-  git diff --no-ext-diff --no-textconv -M -C "$base" "$head_sha" > "$input/change.diff"
-  git log --reverse --format=fuller --no-ext-diff --no-textconv \
-    "${commit_patches[@]}" "$base..$head_sha" > "$input/commits.txt"
+  cp "$shared_input/change.diff" "$shared_input/commits.txt" "$input/"
+  if [[ -f "$shared_input/repo-rules.md" ]]; then
+    cp "$shared_input/repo-rules.md" "$input/repo-rules.md"
+  fi
   cp "${guidelines[@]}" "$input/"
   if [[ -n "$context_file" ]]; then
     cp "$context_file" "$input/context.md"
@@ -356,14 +411,11 @@ for i in "${!seats[@]}"; do
   if [[ -n "$notes_file" ]]; then
     cp "$notes_file" "$input/notes.md"
   fi
-  # From the base, not the head: a change must not loosen its own review.
-  if git cat-file -e "$base:.agents/review-local.md" 2>/dev/null; then
-    git show "$base:.agents/review-local.md" > "$input/repo-rules.md"
-  fi
   echo "$role" > "$input/role"
   "print_${mode}_prompt" > "$input/prompt.md"
   chmod -R a-w "$input"
 done
+rm -rf "$shared_input"
 
 printf 'REVIEW_DIR=%q\nOUT_DIR=%q\nBASE=%q\nHEAD_SHA=%q\nROUND=%s\n' \
   "$review_dir" "$out_dir" "$base" "$head_sha" "$round"

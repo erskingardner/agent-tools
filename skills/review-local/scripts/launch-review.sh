@@ -112,15 +112,36 @@ EOF
 
   cursor)
     # Cursor names the reasoning level in the model id, not a flag. Newest
-    # grok-*-medium-fast (older builds: cursor-grok-*-medium-fast).
-    model="$(agent --list-models | awk '
-      $1 ~ /^(cursor-)?grok-[0-9.]+-medium-fast$/ {
-        ver = $1
-        sub(/^(cursor-)?grok-/, "", ver)
-        sub(/-medium-fast$/, "", ver)
-        print ver "\t" $1
-      }
-    ' | sort -V | tail -1 | cut -f2)"
+    # grok-*-medium-fast (older builds: cursor-grok-*-medium-fast). Cache the
+    # resolved id per agent binary for 24h so launches skip a network lookup.
+    agent_bin="$(command -v agent || true)"
+    cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}/agent-tools"
+    cache_key=""
+    if [[ -n "$agent_bin" ]]; then
+      agent_stat="$(stat -f '%m:%z' "$agent_bin" 2>/dev/null || stat -c '%Y:%s' "$agent_bin" 2>/dev/null || true)"
+      cache_key="$(printf '%s:%s' "$agent_bin" "$agent_stat" | cksum | awk '{print $1}')"
+    fi
+    cache_file="$cache_dir/cursor-model-$cache_key"
+    model=""
+    if [[ -n "$cache_key" && -f "$cache_file" ]]; then
+      cache_mtime="$(stat -f %m "$cache_file" 2>/dev/null || stat -c %Y "$cache_file" 2>/dev/null || echo 0)"
+      if (( $(date +%s) - cache_mtime < 86400 )); then
+        model="$(cat "$cache_file" 2>/dev/null || true)"
+      fi
+    fi
+    if [[ -z "$model" ]]; then
+      model="$(agent --list-models | awk '
+        $1 ~ /^(cursor-)?grok-[0-9.]+-medium-fast$/ {
+          ver = $1
+          sub(/^(cursor-)?grok-/, "", ver)
+          sub(/-medium-fast$/, "", ver)
+          print ver "\t" $1
+        }
+      ' | sort -V | tail -1 | cut -f2)"
+      if [[ -n "$model" && -n "$cache_key" ]]; then
+        ( mkdir -p "$cache_dir" && printf '%s\n' "$model" > "$cache_file" ) 2>/dev/null || true
+      fi
+    fi
     if [[ -z "$model" ]]; then
       echo "no grok-*-medium-fast model from agent --list-models" >&2
       exit 1

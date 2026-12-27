@@ -95,7 +95,7 @@ allow rules, so a launch does not stall on a prompt.
 
 | Script | Does |
 | --- | --- |
-| `prepare-round.sh <seat-a> [<seat-b>] --round n [--role general \| proof] [--arbiter] [--arbiter-approved \| --user-approved] [--context file] [--notes file] [--base ref]` | Fetches, finds the merge-base with the default branch, makes each seat's checkout and read-only input (diff, commits, context, notes, repository rules, guidelines, prompt), and prints `REVIEW_DIR`, `OUT_DIR`, `BASE`, `HEAD_SHA`, `ROUND`. `--role` is for a single seat only. Refuses a round past 3 without `--arbiter-approved` (round 4 only) or `--user-approved`. `--arbiter` prepares a Staff Arbiter round |
+| `prepare-round.sh <seat-a> [<seat-b>] --round n [--role general \| proof] [--arbiter] [--arbiter-approved \| --user-approved] [--context file] [--notes file] [--base ref] [--no-fetch \| --fetch]` | Fetches the base branch when stale (skipped if `FETCH_HEAD` is newer than 5 minutes, `--no-fetch` is set, or `--base` is a local ref), finds the merge-base, makes each seat's checkout and read-only input (diff, commits, context, notes, repository rules, guidelines, prompt), and prints `REVIEW_DIR`, `OUT_DIR`, `BASE`, `HEAD_SHA`, `ROUND`. `--role` is for a single seat only. Refuses a round past 3 without `--arbiter-approved` (round 4 only) or `--user-approved`. `--arbiter` prepares a Staff Arbiter round |
 | `launch-review.sh <seat> <review-dir> <out-dir>` | Runs one seat with its restriction flags, at higher effort in an Arbiter round. Review → `<out-dir>/<seat>.md`, stamped with the seat, model and role; log → `<out-dir>/<seat>.log` |
 | `check-seat.sh <seat> <review-dir> <out-dir> <exit-code>` | Decides one seat: exit 0, a final `VERDICT:` line (`ARBITER_VERDICT:` in an Arbiter round), and a checkout with no writes. Adds the verdict to `~/.local/state/agent-tools/reviews.jsonl` on this machine, which shows over time what each seat and role is worth |
 | `cleanup-round.sh <review-dir>` | Removes the round's checkouts and inputs |
@@ -176,8 +176,9 @@ bash /abs/path/review-local/scripts/launch-review.sh claude /abs/review-dir /abs
 
 Tell the user which two seats you started, `HEAD_SHA`, and `OUT_DIR`. You can
 keep working in your own worktree while they run; the round is pinned to
-`HEAD_SHA`. Before you end a turn with a seat still running, make sure its exit
-will wake you: in T3 Code, pass its task id to `t3_background_wait`. If nothing
+`HEAD_SHA`. Never poll a running seat in a shell `sleep` / `while` / `until`
+loop. Before you end a turn with a seat still running, make sure its exit will
+wake you: in T3 Code, pass its task id to `t3_background_wait`. If nothing
 would wake you, stay in the turn until it exits.
 
 A quiet log while a seat runs is normal: these CLIs buffer until they exit.

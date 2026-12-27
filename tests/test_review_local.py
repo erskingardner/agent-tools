@@ -225,3 +225,20 @@ class ReviewLocalTest(RepoTest):
         self.assertEqual(len(self.git(self.repo, "worktree", "list").splitlines()), 1)
         self.assertTrue((round_["OUT_DIR"] / "codex.md").exists())
         self.run_cmd("bash", SCRIPTS / "cleanup-round.sh", self.repo, cwd=self.tmp, code=2)
+
+    def test_prepare_skips_redundant_fetch_when_fresh_and_honors_fetch_flag(self) -> None:
+        self.commit(self.repo, {"app.txt": "two\n"})
+        first = self.prepare("codex", "claude", "--round", 1, "--fetch")
+        self.assertEqual(
+            (first["REVIEW_DIR"] / "codex-input/change.diff").read_text(),
+            (first["REVIEW_DIR"] / "claude-input/change.diff").read_text(),
+        )
+        # Advance origin without fetching: a fresh FETCH_HEAD or --no-fetch skips network fetch,
+        # while --fetch pulls the new origin commit.
+        new_base = self.commit(self.tmp / "project-origin", {"other.txt": "upstream\n"})
+        cached = self.prepare("claude", "--round", 2, "--notes", self.notes)
+        self.assertNotEqual(self.git(self.repo, "rev-parse", "origin/master"), new_base)
+        self.assertTrue((cached["REVIEW_DIR"] / "claude-input/change.diff").exists())
+        forced = self.prepare("claude", "--round", 2, "--notes", self.notes, "--fetch")
+        self.assertEqual(self.git(self.repo, "rev-parse", "origin/master"), new_base)
+        self.assertTrue((forced["REVIEW_DIR"] / "claude-input/change.diff").exists())
