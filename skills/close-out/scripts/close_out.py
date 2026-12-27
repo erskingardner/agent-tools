@@ -78,8 +78,14 @@ def where_landed(branch: str, tip: str, default: str) -> str | None:
 
 
 def remote_branch(branch: str, tip: str) -> tuple[str, str]:
-    """The remote branch's last commit ("" if there is none), and why it has to stay, if it does."""
-    pushed = run("git", "ls-remote", "origin", f"refs/heads/{branch}").partition("\t")[0]
+    """The remote branch's last commit ("" if there is none), and why it has to stay, if it does.
+
+    Reads the tracking ref refreshed by `git fetch --prune origin` rather than making a separate
+    `git ls-remote` network round-trip per branch; any push that lands after the fetch is still
+    caught atomically by `git push --force-with-lease=refs/heads/<branch>:<pushed>` on deletion.
+    """
+    ref = f"refs/remotes/origin/{branch}"
+    pushed = run("git", "rev-parse", "--verify", ref) if succeeds("git", "show-ref", "--verify", ref) else ""
     if pushed and not contains(tip, pushed):
         return pushed, "it has commits that yours does not"
     if pushed and (stacked := pull_requests("open", "base", branch)):
