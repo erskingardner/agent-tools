@@ -11,6 +11,9 @@ follow those.
   if the merge itself starts a release.
 - **Carry on by yourself.** Work through everything that was asked for, and start the next item when one is done. If a
   question is the user's to decide, ask it with a recommendation, and go on with what does not depend on it.
+- **Do not wait in a blocking shell `sleep` or polling loop.** Use reactive background notifications, a pull request
+  watch (`watch_pull_request`), or a native watch command (`gh pr checks --watch`, `gh run watch`) instead of `sleep`,
+  `tail --pid`, or manual polling loops.
 - **Explain a decision in plain words:** what it is about, what each choice means, and what you recommend. Keep it short,
   and do not expect the user to remember the context.
 - **Asked for an opinion or a draft, answer in the chat.** Post it only when the user says so.
