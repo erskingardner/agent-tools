@@ -136,6 +136,19 @@ class ReviewLocalTest(RepoTest):
         (self.tmp / "models").write_text("numes/a/paid\n")
         self.launch("opencode", self.prepare("opencode", "--round", 1), code=1)
 
+    def test_cursor_is_asked_for_its_models_once_a_day(self) -> None:
+        self.commit(self.repo, {"app.txt": "two\n"})
+        self.env["XDG_CACHE_HOME"] = str(self.tmp / "cache")
+        self.fake_cli("agent", f"""case "$1" in
+            --list-models) echo asked >> "{self.tmp}/asked"; printf 'grok-4.%s-medium-fast\\n' 9 10 8 ;;
+            *) echo "$@" >&2; echo "VERDICT: merge" ;;
+            esac""")
+        round_ = self.prepare("cursor", "--round", 1)
+        for _ in range(2):
+            self.launch("cursor", round_)
+            self.assertIn("--model grok-4.10-medium-fast", (round_["OUT_DIR"] / "cursor.log").read_text())
+        self.assertEqual((self.tmp / "asked").read_text(), "asked\n")
+
     def test_a_failed_cli_fails_its_seat_even_with_a_verdict(self) -> None:
         self.commit(self.repo, {"app.txt": "two\n"})
         self.fake_cli("claude", 'echo "VERDICT: merge"; exit 7')

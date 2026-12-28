@@ -159,7 +159,8 @@ fetch_head_is_fresh() {
   git_dir="$(git rev-parse --git-common-dir 2>/dev/null || true)"
   fetch_head="$git_dir/FETCH_HEAD"
   [[ -f "$fetch_head" ]] || return 1
-  mtime="$(stat -f %m "$fetch_head" 2>/dev/null || stat -c %Y "$fetch_head" 2>/dev/null || echo 0)"
+  # Linux first: there, `stat -f` is about the file system, and prints that before it fails.
+  mtime="$(stat -c %Y "$fetch_head" 2>/dev/null || stat -f %m "$fetch_head" 2>/dev/null || echo 0)"
   now="$(date +%s)"
   (( now - mtime < ttl ))
 }

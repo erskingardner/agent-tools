@@ -118,13 +118,14 @@ EOF
     cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}/agent-tools"
     cache_key=""
     if [[ -n "$agent_bin" ]]; then
-      agent_stat="$(stat -f '%m:%z' "$agent_bin" 2>/dev/null || stat -c '%Y:%s' "$agent_bin" 2>/dev/null || true)"
+      # Linux first: there, `stat -f` is about the file system, and prints that before it fails.
+      agent_stat="$(stat -c '%Y:%s' "$agent_bin" 2>/dev/null || stat -f '%m:%z' "$agent_bin" 2>/dev/null || true)"
       cache_key="$(printf '%s:%s' "$agent_bin" "$agent_stat" | cksum | awk '{print $1}')"
     fi
     cache_file="$cache_dir/cursor-model-$cache_key"
     model=""
     if [[ -n "$cache_key" && -f "$cache_file" ]]; then
-      cache_mtime="$(stat -f %m "$cache_file" 2>/dev/null || stat -c %Y "$cache_file" 2>/dev/null || echo 0)"
+      cache_mtime="$(stat -c %Y "$cache_file" 2>/dev/null || stat -f %m "$cache_file" 2>/dev/null || echo 0)"
       if (( $(date +%s) - cache_mtime < 86400 )); then
         model="$(cat "$cache_file" 2>/dev/null || true)"
       fi
